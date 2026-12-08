@@ -3,117 +3,145 @@
   "network": "sepolia",
   "account": "0x0D4eA9A391C15db5Cde9E36274faf119DbbD4215",
   "watcher": "0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204",
-  "note": "Curated from the raw export of our 8 Dec 2026 Sepolia run (run/raw-run-2026-12-08.json): one deposit end to end, then a watcher granted, reading, revoked and refused. Every tx is unchanged.",
+  "note": "One pass from our 8 Dec 2026 Sepolia run (raw export: run/raw-run-2026-12-08.json): shield, add a watcher, deposit twice, cancel, deposit again, batch #2134 settles, claim. Every tx is unchanged; amounts are what Halcyon and the watcher decrypted.",
   "steps": [
     {
       "kind": "mint",
-      "title": "Testnet only: mint 250,000 mock USDC to Halcyon Capital",
-      "tx": "0x0a515e114aaf3ffda3be7619ae4b144a1ea6d8d28a02602ed3ce3856965a7f5f",
-      "block": "12294752",
+      "title": "Testnet only: mint 10 mock USDC to Halcyon Capital",
+      "tx": "0xf4ffa359f2655a2dd9bf5976362aadc987a0be5380cd2923455b0886922c897d",
+      "block": "12295032",
       "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
       "to": "0x9b5cd13b8efbb58dc25a05cf411d8056058adfff",
-      "time": "2026-12-08T10:07:00.000Z"
-    },
-    {
-      "kind": "grant",
-      "title": "Grant Northgate Audit read access to Halcyon's cUSDC for 2 hours (watcher set up before the deposit)",
-      "tx": "0x21e6eaae8449c7aa504279ed00ef8a4f83c3e1a3a1b991b50e8e075451235579",
-      "block": "12294814",
-      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
-      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
-      "time": "2026-12-08T10:20:48.000Z",
-      "detail": "delegate 0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+      "time": "2026-12-08T11:06:48.000Z"
     },
     {
       "kind": "approve",
-      "title": "Approve the cUSDC wrapper to take 250,000 USDC",
-      "tx": "0xef9f6a406427177d594c1dd4c75d9415018fa55585b1bc8a0ee23dba9d0a90ae",
-      "block": "12294821",
+      "title": "Approve the cUSDC wrapper to take 10 USDC",
+      "tx": "0xd4a1e63e48edab8dce42170331ee1eb9272bbab2bd13ec4d8cfc7cbb0a055a78",
+      "block": "12295046",
       "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
       "to": "0x9b5cd13b8efbb58dc25a05cf411d8056058adfff",
-      "time": "2026-12-08T10:22:36.000Z"
+      "time": "2026-12-08T11:09:36.000Z"
     },
     {
       "kind": "shield",
-      "title": "Shield 250,000 USDC into cUSDC (this amount is public)",
-      "tx": "0x26389e5c6dac8a292ca175b31c287bec57336f19cba5ba4dcbabe6156b840f60",
-      "block": "12294822",
+      "title": "Shield 10 USDC into cUSDC (this amount is public)",
+      "tx": "0xf6e14726ea04c523a180f7ce7debcf7f2b1b5234876c0cacc40a140be033958d",
+      "block": "12295047",
       "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
       "to": "0x7c5bf43b851c1dff1a4fee8db225b87f2c223639",
-      "time": "2026-12-08T10:22:48.000Z"
+      "time": "2026-12-08T11:09:48.000Z"
     },
     {
-      "kind": "join",
-      "title": "Deposit 50,000 cUSDC into batch #2133 (on-chain the amount is only an encrypted handle)",
-      "tx": "0xb6bd8b97f6086f456dda9218b3fa15c77421eca948a8b88c560078d4292ec580",
-      "block": "12294830",
-      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
-      "to": "0x7c5bf43b851c1dff1a4fee8db225b87f2c223639",
-      "time": "2026-12-08T10:24:36.000Z",
-      "batchId": "2133",
-      "handle": "0x0361b5f300a4eb71262f1cf4d7728b429d31e81057ff0000000000aa36a70500"
-    },
-    {
-      "kind": "dispatched",
-      "title": "Batch #2133 closed at its cut-off (sent by Zama's operator); only the batch total goes for decryption",
-      "time": "2026-12-08T10:25:00.000Z",
-      "batchId": "2133",
-      "detail": "BatchDispatched",
-      "tx": "0xe383191a454b31c98fa7f3af3ab2f91f52e0dcb33db59ecaf97353980a8bc090",
-      "from": "0xa90b53dd02b09eb978764ac136a6c59326bf78b7"
-    },
-    {
-      "kind": "finalized",
-      "title": "Batch #2133 settled: total decrypted with a KMS proof, USDC into the vault, share price frozen at 1.000000",
-      "time": "2026-12-08T10:27:00.000Z",
-      "batchId": "2133",
-      "detail": "BatchFinalized, exchangeRate 1000000",
-      "tx": "0x3f575589495d8595492ae2e4c82f98b01760b86eb15d0b65956718353a91eb9f",
-      "from": "0x974b27af6914f9a5976c777d840ff5f406f3f828"
-    },
-    {
-      "kind": "claim",
-      "title": "Claim Halcyon's vault shares from batch #2133 (sent by Halcyon; anyone may)",
-      "tx": "0x6a46f6aacdab8864d4848133042a148714b6817d7bdbd1c95331011341250b32",
-      "block": "12294845",
-      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
-      "to": "0xdb9b1e94b5b69df7e401ddbede43491141047db3",
-      "time": "2026-12-08T10:28:24.000Z",
-      "batchId": "2133"
-    },
-    {
-      "kind": "decrypt-own",
-      "title": "Halcyon decrypts its vault shares: 50,000 (50,000 cUSDC at 1.000000)",
-      "time": "2026-12-08T10:29:31.957Z",
-      "handle": "0xb7d171a6f55b3ae7b9bfa3718f0e76da43d5fdef49ff0000000000aa36a70500",
-      "clear": "50,000",
-      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70"
-    },
-    {
-      "kind": "auditor-decrypt",
-      "title": "Watcher decrypts Halcyon's cUSDC with its own key: 200,000 (250,000 shielded \u2212 50,000 deposited)",
-      "time": "2026-12-08T10:30:49.153Z",
-      "clear": "200,000",
-      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
-      "from": "0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
-    },
-    {
-      "kind": "revoke",
-      "title": "Revoke Northgate Audit's access to cUSDC",
-      "tx": "0x8dd73bb9e7f54f453636e1ba85ccf108f6c343e2e605ff8ebeaba7bddd031a23",
-      "block": "12294883",
+      "kind": "grant",
+      "title": "Add watcher Northgate Audit: read access to Halcyon's cUSDC for 7 days (vault shares granted in the next tx, 0xc8cbe136)",
+      "tx": "0x6968c810cd15bc3d898123cac6f7480e15e6b5439ec7a59e5a6a1e7e27c21282",
+      "block": "12295053",
       "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
       "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
-      "time": "2026-12-08T10:36:12.000Z",
+      "time": "2026-12-08T11:11:00.000Z",
       "detail": "delegate 0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
     },
     {
-      "kind": "auditor-denied",
-      "title": "Watcher is refused cUSDC after the revoke",
-      "time": "2026-12-08T10:36:27.908Z",
+      "kind": "auditor-decrypt",
+      "title": "Watcher decrypts Halcyon's cUSDC with its own key: 200,010 (200,000 already held + 10 just shielded)",
+      "time": "2026-12-08T11:11:54.611Z",
+      "clear": "200,010",
       "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
-      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204",
-      "detail": "never granted, or revoked"
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204"
+    },
+    {
+      "kind": "join",
+      "title": "Deposit 10 cUSDC into batch #2134 (on-chain the amount is only an encrypted handle)",
+      "tx": "0xb8e2004bd0a4d50690f59f25af80887a1fdee7922a2c83326406d77fbe92791e",
+      "block": "12295070",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x7c5bf43b851c1dff1a4fee8db225b87f2c223639",
+      "time": "2026-12-08T11:14:24.000Z",
+      "batchId": "2134",
+      "handle": "0x41ff1f6f025367580ee7ac00f568993ca096365a0aff0000000000aa36a70500"
+    },
+    {
+      "kind": "join",
+      "title": "Second deposit into batch #2134: it adds to the same encrypted position",
+      "tx": "0x6087ab8d994fdce96084a35c24f2aa18569eb3cf4b8429a010c0d499aa3e1687",
+      "block": "12295080",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x7c5bf43b851c1dff1a4fee8db225b87f2c223639",
+      "time": "2026-12-08T11:16:36.000Z",
+      "batchId": "2134",
+      "handle": "0xab5ab254f75986864ec26a80f60933d6094a8fd6c6ff0000000000aa36a70500"
+    },
+    {
+      "kind": "quit",
+      "title": "Cancel: quit returns the whole position in #2134, both deposits, as cUSDC",
+      "tx": "0xea0acea74d496bfc503cbcda4f2a647800f5c792002dcf26f552f05ff223b8f7",
+      "block": "12295084",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0xdb9b1e94b5b69df7e401ddbede43491141047db3",
+      "time": "2026-12-08T11:17:24.000Z",
+      "batchId": "2134"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon decrypts its cUSDC: 200,010, everything is back",
+      "time": "2026-12-08T11:19:32.141Z",
+      "handle": "0x628df9bee4797b5700888225687935a72e377c1840ff0000000000aa36a70500",
+      "clear": "200,010",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "join",
+      "title": "New deposit of 11 cUSDC into batch #2134: a fresh position after the cancel",
+      "tx": "0x96d87aaa013d64bbb56a4da4adba81df880596974d2f78a48a4956f01a6482a6",
+      "block": "12295103",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x7c5bf43b851c1dff1a4fee8db225b87f2c223639",
+      "time": "2026-12-08T11:21:24.000Z",
+      "batchId": "2134",
+      "handle": "0xa612b7b8016a6ec5c5965b29922e94d9c4d26a4edcff0000000000aa36a70500"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Watcher decrypts Halcyon's cUSDC: 199,999 (200,010 \u2212 11)",
+      "time": "2026-12-08T11:24:13.064Z",
+      "clear": "199,999",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204"
+    },
+    {
+      "kind": "dispatched",
+      "title": "Batch #2134 closed at its cut-off (sent by Zama's operator); only the batch total goes for decryption",
+      "tx": "0x9ceab2f506ea6550ea7888f0c87d027eef07c26036c01d36426e0924af23f8c6",
+      "time": "2026-12-08T11:25:12.000Z",
+      "from": "0xa90b53dd02b09eb978764ac136a6c59326bf78b7",
+      "batchId": "2134"
+    },
+    {
+      "kind": "finalized",
+      "title": "Batch #2134 settled: total decrypted with a KMS proof, USDC into the vault, share price 1.000000",
+      "tx": "0xe5aa2cdd2dd07b22c38933c2e8caef454c64e2b113c0f264f27131e01dfa6970",
+      "time": "2026-12-08T11:27:00.000Z",
+      "from": "0x974b27af6914f9a5976c777d840ff5f406f3f828",
+      "batchId": "2134"
+    },
+    {
+      "kind": "claim",
+      "title": "Claim Halcyon's vault shares from batch #2134 (sent by Halcyon; anyone may)",
+      "tx": "0xd5a5e0ac8138075ac6281ad3c4f553966d5c9310324ea03d711a26bbd9f3cef2",
+      "block": "12295134",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0xdb9b1e94b5b69df7e401ddbede43491141047db3",
+      "time": "2026-12-08T11:28:00.000Z",
+      "batchId": "2134"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon decrypts its vault shares: 50,011 (50,000 held from batch #2133 + 11 new)",
+      "time": "2026-12-08T11:28:10.703Z",
+      "handle": "0x7d0d0cad6217d17fde6d3d18b8902ccd04f604d0c9ff0000000000aa36a70500",
+      "clear": "50,011",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70"
     }
   ]
 }
