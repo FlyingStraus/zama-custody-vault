@@ -18,6 +18,8 @@ const BATCHER_ABI = parseAbi([
   "function currentBatchId() view returns (uint256)",
   "function batchCreatedAt(uint256) view returns (uint256)",
   "function batchMinBatchAge(uint256) view returns (uint256)",
+  "function batchState(uint256) view returns (uint8)",
+  "function batchDispatchedAt(uint256) view returns (uint256)",
 ]);
 const ACCESS_CONTRACTS = [
   { addr: ADDR.cshare, label: "Vault position (cShare)" },
@@ -52,6 +54,10 @@ function useNextBatch() {
 }
 const mmss = (s: number) => s <= 0 ? "now (waiting for the operator)" : `${Math.floor(s / 3600) ? Math.floor(s / 3600) + "h " : ""}${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m ${String(s % 60).padStart(2, "0")}s`;
 
+function NextBatchNote() {
+  const nb = useNextBatch();
+  return <div className="mut">{nb ? <>Sent now, this joins batch <b>#{String(nb.id)}</b>, which closes in <b className="mono">{mmss(nb.left)}</b>. Until then it can be cancelled.</> : "Reading the batch schedule…"}</div>;
+}
 function BatchClock() {
   const nb = useNextBatch();
   return <div className="clock" title="Read from the deposit batcher: batchCreatedAt + batchMinBatchAge">
@@ -112,8 +118,12 @@ function Live() {
   const amt = BigInt(Math.max(0, Math.floor(Number(amount) || 0))) * 10n ** BigInt(DECIMALS);
 
   const push = (s: Step) => setLog((l) => { const n = [...l, s]; saveLog(n); setSel(n.length - 1); return n; });
-  const lastJoin = [...log].reverse().find((s) => s.kind === "join" && s.batchId);
-  const batchRef = lastJoin ? { chainId: CHAIN_ID, batcher: ADDR.depositBatcher as Address, batchId: BigInt(lastJoin.batchId!) } : undefined;
+  // The latest batch Halcyon joined: from the chain (Joined events), so it is right even if the log missed it.
+  const [chainJoin, setChainJoin] = useState<{ batchId: string; tx: Hex }>();
+  const logJoin = [...log].reverse().find((s) => s.kind === "join" && s.batchId);
+  const latestId = [chainJoin?.batchId, logJoin?.batchId].filter(Boolean).map((x) => BigInt(x!)).sort((a, b) => (a > b ? -1 : 1))[0];
+  const lastJoin = latestId !== undefined ? { batchId: latestId.toString() } : undefined;
+  const batchRef = lastJoin ? { chainId: CHAIN_ID, batcher: ADDR.depositBatcher as Address, batchId: BigInt(lastJoin.batchId) } : undefined;
 
   async function run(label: string, f: () => Promise<void>) {
     setBusy(label); setErr("");
@@ -139,24 +149,41 @@ function Live() {
   }
   useEffect(() => { refresh().catch(() => {}); }, [account, delegates.length]);
 
-  // Batch tracker: poll the batch the last join landed in.
+  // Batch tracker: read Halcyon's joins and the batch state straight from the batcher every 15 s.
   useEffect(() => {
-    if (!z || !batchRef) return;
     let stop = false;
     const tick = async () => {
       try {
-        const b = await z.vaults.readBatch(batchRef, HALCYON);
-        if (stop) return; setBatch(b);
-        for (const st of ["dispatched", "finalized"] as const) {
-          const order = ["pending", "dispatched", "finalized"];
-          if (order.indexOf(b.state) >= order.indexOf(st) && !log.some((s) => s.kind === st && s.batchId === lastJoin!.batchId))
-            push(noteStep(st, `Batch ${lastJoin!.batchId} ${st}`, { batchId: lastJoin!.batchId,
-              detail: st === "finalized" && "exchangeRate" in b ? `exchange rate ${b.exchangeRate.rate} / 10^${b.exchangeRate.decimals}` : "observed with readBatch" }));
+        const head = await publicClient.getBlockNumber();
+        const joins = await publicClient.getLogs({ address: ADDR.depositBatcher, event: BATCHER_ABI[0], args: { account: HALCYON }, fromBlock: head > 5000n ? head - 5000n : 0n, toBlock: head });
+        const last = joins[joins.length - 1];
+        if (last && !stop) {
+          const id = last.args.batchId!.toString();
+          setChainJoin({ batchId: id, tx: last.transactionHash });
+          if (!loadLog().some((s) => s.kind === "join" && s.batchId === id))
+            push(await txStep("join", `Join deposit batch #${id} with an encrypted amount`, last.transactionHash, { batchId: id, handle: last.args.amount }));
         }
+        const id = last ? last.args.batchId! : latestId;
+        if (id === undefined) return;
+        const [st, created, minAge, dispatchedAt] = await Promise.all([
+          publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER_ABI, functionName: "batchState", args: [id] }),
+          publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER_ABI, functionName: "batchCreatedAt", args: [id] }),
+          publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER_ABI, functionName: "batchMinBatchAge", args: [id] }),
+          publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER_ABI, functionName: "batchDispatchedAt", args: [id] }),
+        ]);
+        const state = (["pending", "dispatched", "finalized", "canceled"] as const)[st];
+        let b: any = { state, dispatchableAt: created + minAge, dispatchedAt, batchId: id };
+        if (z) { try { const r = await z.vaults.readBatch({ chainId: CHAIN_ID, batcher: ADDR.depositBatcher, batchId: id }, HALCYON); b = { ...r, ...b, actions: r.actions, exchangeRate: (r as any).exchangeRate }; } catch {} }
+        if (stop) return; setBatch(b);
+        const order = ["pending", "dispatched", "finalized"];
+        for (const s of ["dispatched", "finalized"] as const)
+          if (order.indexOf(state) >= order.indexOf(s) && !loadLog().some((x) => x.kind === s && x.batchId === id.toString()))
+            push(noteStep(s, `Batch #${id} ${s}`, { batchId: id.toString(),
+              detail: s === "dispatched" && dispatchedAt ? `dispatched at ${new Date(Number(dispatchedAt) * 1000).toISOString()}` : b.exchangeRate ? `exchange rate ${b.exchangeRate.rate} / 10^${b.exchangeRate.decimals}` : "read from batchState" }));
       } catch {}
     };
-    tick(); const id = setInterval(tick, 20000); return () => { stop = true; clearInterval(id); };
-  }, [z, lastJoin?.batchId, log.length]);
+    tick(); const iv = setInterval(tick, 15000); return () => { stop = true; clearInterval(iv); };
+  }, [z]);
 
   const mint = () => run("Mint", async () => {
     const tx = await z!.walletClient.writeContract({ address: ADDR.usdc, abi: MOCK_ABI, functionName: "mint", args: [HALCYON, amt], chain: undefined, account: account! });
@@ -225,8 +252,13 @@ function Live() {
   };
   const auditorRead = (contract: Address, label: string) => run("Auditor decrypt", async () => {
     const t = z!.sdk.createToken(contract);
+    const st = await z!.sdk.delegations.getStatus({ contractAddress: contract, delegatorAddress: HALCYON, delegateAddress: account! });
+    if (!st.isActive) {
+      push(noteStep("auditor-denied", `No permission: ${short(account)} has no active grant from ${CLIENT} for the ${label}`, { to: contract, from: account, detail: st.expiryTimestamp ? `grant ended ${new Date(Number(st.expiryTimestamp) * 1000).toISOString()}` : "never granted, or revoked" }));
+      return;
+    }
     const handle = (await t.confidentialBalanceOf(HALCYON)) as EncryptedValue;
-    if (handle === ZERO) { setErr(EMPTY_MSG("Auditor read", label)); return; }
+    if (handle === ZERO) { setErr(`Permission OK (until ${new Date(Number(st.expiryTimestamp) * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC), but ${CLIENT} has no ${label} yet: the balance handle is empty, so it reads as 0.`); return; }
     try {
       const v = await t.decryptBalanceAs({ delegatorAddress: HALCYON });
       push(noteStep("auditor-decrypt", `Auditor decrypts ${CLIENT}'s ${label}: ${fmt(v)}`, { clear: fmt(v), to: contract, from: AUDITOR }));
@@ -271,6 +303,7 @@ function Live() {
           {prepared && <div className="prep">
             <b>Prepared transactions</b> <span className="mut">(what {PARTNER}'s policy must allow)</span>
             {prepared.calls.map((c, i) => <div key={i} className="call"><code>{c.kind}</code> → <a href={addrUrl(c.to)} target="_blank">{short(c.to)}</a> {c.to.toLowerCase() === ADDR.cusdc.toLowerCase() ? "cUSDC.confidentialTransferAndCall" : ""} · amount <b>encrypted</b> · {c.data.length / 2 - 1} bytes</div>)}
+            <NextBatchNote />
             <div className="approved">Approved by ops@velmora · 2 of 2 <span className="mut">(stand-in for the policy engine)</span></div>
             <button className="primary" onClick={send} disabled={!!busy}>4 · Sign and send</button>
           </div>}
@@ -278,11 +311,13 @@ function Live() {
 
         {batchRef && <div className="card">
           <h2>Batch <a href={batchUrl} target="_blank" rel="noreferrer">#{lastJoin!.batchId}</a> <span className="mut">deposit batcher {short(ADDR.depositBatcher)}</span></h2>
-          <p>State: <b>{batch?.state ?? "…"}</b>{batch?.state === "pending" && due !== undefined && <> · cut-off {due > 0 ? `in ${Math.ceil(due / 60)} min` : "reached, waiting for the operator"}</>}</p>
+          <p>State: <b>{batch?.state ?? "reading…"}</b>{batch?.state === "pending" && due !== undefined && <> · cut-off {due > 0 ? `in ${Math.ceil(due / 60)} min` : "reached, waiting for the operator"}</>}</p>
           {batch?.state === "finalized" && "exchangeRate" in batch && <p className="mut">Exchange rate frozen: {String(batch.exchangeRate.rate)} / 10^{batch.exchangeRate.decimals}</p>}
           <div className="row-btns">
-            {isClient && batch?.actions?.includes("quit") && <button onClick={cancel} disabled={!!busy}>Cancel (quit)</button>}
-            {isClient && batch?.actions?.includes("claim") && <button onClick={claim} disabled={!!busy}>Claim shares</button>}
+            {isClient && (batch?.actions ? batch.actions.includes("quit") : batch?.state === "pending") && <button onClick={cancel} disabled={!!busy}>Cancel (quit)</button>}
+            {isClient && (batch?.actions ? batch.actions.includes("claim") : batch?.state === "finalized") && <button onClick={claim} disabled={!!busy}>Claim shares</button>}
+            {batch?.state === "finalized" && batch?.actions && !batch.actions.includes("claim") && <span className="mut">Shares delivered (claim is permissionless; Zama's operator sent it).</span>}
+            {batch?.state === "dispatched" && <span className="mut">Closed{batch.dispatchedAt ? ` at ${new Date(Number(batch.dispatchedAt) * 1000).toISOString().slice(11, 16)} UTC` : ""}; waiting for Zama to decrypt the total and settle (usually a few minutes).</span>}
           </div>
         </div>}
 
