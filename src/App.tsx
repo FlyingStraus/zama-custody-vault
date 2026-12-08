@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { decodeEventLog, pad, parseAbi, type Address, type Hex } from "viem";
+import { decodeEventLog, pad, parseAbi, toEventSelector, type Address, type Hex } from "viem";
 import { ACL_TOPICS, decodeDelegatedForUserDecryption, decodeRevokedDelegationForUserDecryption, type EncryptedValue } from "@zama-fhe/sdk";
 import { sepolia as zamaSepolia } from "@zama-fhe/sdk/chains";
 import { ADDR, CHAIN_ID, CLIENT, EXPLORER, HALCYON, PARTNER, VAULT, ADDRESS_BOOK, DECIMALS, addrUrl, fmt, short, txUrl, type Contact } from "./config";
@@ -52,6 +52,20 @@ async function scanLogs(q: { address: Address; event?: any; args?: any; topics?:
   }
   return out;
 }
+/** Event history from Blockscout's public Sepolia API (an indexer: full history, one request, no key). */
+const BLOCKSCOUT = "https://eth-sepolia.blockscout.com/api";
+type BsLog = { address: Hex; topics: Hex[]; data: Hex; blockNumber: bigint; transactionHash: Hex; time: number };
+async function bsLogs(address: Address, topic0: Hex, filters: { topic1?: Hex; topic2?: Hex } = {}): Promise<BsLog[]> {
+  const q = new URLSearchParams({ module: "logs", action: "getLogs", fromBlock: "0", toBlock: "latest", address, topic0 });
+  if (filters.topic1) { q.set("topic1", filters.topic1); q.set("topic0_1_opr", "and"); }
+  if (filters.topic2) { q.set("topic2", filters.topic2); q.set("topic0_2_opr", "and"); }
+  const r = await fetch(`${BLOCKSCOUT}?${q}`);
+  const j = await r.json();
+  if (j.message !== "OK" && !(Array.isArray(j.result) && j.result.length === 0)) throw new Error(`Blockscout: ${j.message}`);
+  return (j.result as any[]).map((l) => ({ address: l.address, topics: (l.topics as (Hex | null)[]).filter(Boolean) as Hex[], data: l.data,
+    blockNumber: BigInt(l.blockNumber), transactionHash: l.transactionHash, time: Number(BigInt(l.timeStamp)) }));
+}
+const topicOf = (ev: any) => toEventSelector(ev);
 const blockTime = async (bn: bigint | string) => Number((await publicClient.getBlock({ blockNumber: BigInt(bn) })).timestamp);
 
 /* ---------- shared UI ---------- */
@@ -195,9 +209,10 @@ function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address
   const amt = units(amount);
 
   const refreshTxs = useCallback(async () => {
-    const joins = await scanLogs({ address: ADDR.depositBatcher, event: EV.Joined, args: { account: HALCYON } }, 10000n);
-    const quits = await scanLogs({ address: ADDR.depositBatcher, event: EV.Quit, args: { account: HALCYON } }, 10000n);
-    const claims = await scanLogs({ address: ADDR.depositBatcher, event: EV.Claimed, args: { account: HALCYON } }, 10000n);
+    const viaBs = async (ev: any) => (await bsLogs(ADDR.depositBatcher, topicOf(ev), { topic2: pad(HALCYON) })).map((l) =>
+      ({ ...l, args: decodeEventLog({ abi: BATCHER, data: l.data, topics: l.topics as any }).args }));
+    const get = async (ev: any) => { try { return await viaBs(ev); } catch { return await scanLogs({ address: ADDR.depositBatcher, event: ev, args: { account: HALCYON } }, 10000n); } };
+    const joins = await get(EV.Joined), quits = await get(EV.Quit), claims = await get(EV.Claimed);
     const list: Tx[] = [];
     for (const j of joins.slice(-6).reverse()) {
       const id = j.args.batchId as bigint;
@@ -208,11 +223,11 @@ function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address
       const q = quits.find((x: any) => x.args.batchId === id), c = claims.find((x: any) => x.args.batchId === id);
       let claimedBy: string | undefined;
       if (c) { const tx = await publicClient.getTransaction({ hash: c.transactionHash }); claimedBy = same(tx.from, HALCYON) ? "you" : "Zama's operator"; }
-      list.push({ batchId: id, joinTx: j.transactionHash, joinedAt: await blockTime(j.blockNumber), state: q ? "canceled" : STATES[st], quitTx: q?.transactionHash, claimTx: c?.transactionHash, claimedBy, dispatchedAt: Number(d) || undefined });
+      list.push({ batchId: id, joinTx: j.transactionHash, joinedAt: j.time ?? await blockTime(j.blockNumber), state: q ? "canceled" : STATES[st], quitTx: q?.transactionHash, claimTx: c?.transactionHash, claimedBy, dispatchedAt: Number(d) || undefined });
     }
     setTxs(list);
   }, []);
-  useEffect(() => { refreshTxs().catch(() => setTxs((x) => x ?? [])); const i = setInterval(() => refreshTxs().catch(() => {}), 20000); return () => clearInterval(i); }, [refreshTxs]);
+  useEffect(() => { refreshTxs().catch(() => setTxs((x) => x ?? [])); const i = setInterval(() => refreshTxs().catch(() => {}), 10000); return () => clearInterval(i); }, [refreshTxs]);
 
   const send = async (c: { to: Address; data: Hex }) => z.walletClient.sendTransaction({ to: c.to, data: c.data, value: 0n, account, chain: undefined });
   const mint = () => run("Get test USDC", async () => {
@@ -301,7 +316,12 @@ type GrantRow = { delegate: Address; contract: Address; grantedAt?: number; expi
 const EXPIRY_ABI = parseAbi(["function getUserDecryptionDelegationExpirationDate(address,address,address) view returns (uint64)"]);
 const expiryOf = (delegator: Address, delegate: Address, contract: Address) =>
   publicClient.readContract({ address: ACL, abi: EXPIRY_ABI, functionName: "getUserDecryptionDelegationExpirationDate", args: [delegator, delegate, contract] });
-async function grantEvents(delegator: Address) {
+async function grantEvents(delegator: Address): Promise<{ l: any; e: ReturnType<typeof decodeDelegatedForUserDecryption> }[]> {
+  try {
+    const logs = await bsLogs(ACL, ACL_TOPICS[0] as Hex, { topic1: pad(delegator) });
+    const g = logs.map((l) => ({ l, e: decodeDelegatedForUserDecryption(l) })).filter((x) => x.e);
+    if (g.length || logs.length === 0) return g;
+  } catch {}
   try {
     const logs = await scanLogs({ address: ACL, topics: [[...ACL_TOPICS], pad(delegator)] }, 15000n);
     return logs.map((l) => ({ l, e: decodeDelegatedForUserDecryption(l) })).filter((x) => x.e);
@@ -318,7 +338,7 @@ async function readGrants(delegator: Address, candidates: Address[]): Promise<Gr
     const exp = await expiryOf(delegator, d, s.addr);
     if (exp <= now) continue;
     const last = [...ev].reverse().find((x) => same(x.e!.delegate, d) && same(x.e!.contractAddress, s.addr));
-    rows.push({ delegate: d, contract: s.addr, expiry: exp, tx: last?.l.transactionHash, grantedAt: last ? await blockTime(BigInt(last.l.blockNumber)) : undefined });
+    rows.push({ delegate: d, contract: s.addr, expiry: exp, tx: last?.l.transactionHash, grantedAt: last ? (last.l.time ?? await blockTime(BigInt(last.l.blockNumber))) : undefined });
   }
   return rows;
 }
@@ -397,7 +417,7 @@ function WatcherPage({ w, push, setErr }: PageProps) {
       const ev = await grantEvents(target as Address);
       for (const s of SHIELDED) {
         const last = [...ev].reverse().find((x) => same(x.e!.delegate, account) && same(x.e!.contractAddress, s.addr));
-        if (last && a[s.addr].active) a[s.addr].grantedAt = await blockTime(BigInt(last.l.blockNumber));
+        if (last && a[s.addr].active) a[s.addr].grantedAt = last.l.time ?? await blockTime(BigInt(last.l.blockNumber));
       }
       if (!stop) setAccess({ ...a });
     })().catch(() => {});
