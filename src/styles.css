@@ -49,3 +49,11 @@ select { font: inherit; min-height: 34px; border: 1px solid var(--line); border-
 .warn { color: var(--red); }
 .ok { color: var(--ok); }
 footer { margin-top: 28px; font-size: 12px; }
+.clock { margin-top: 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+.mono { font-family: ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; }
+.grantform label { display: inline-flex; gap: 6px; align-items: center; }
+.grantform input { font: inherit; font-size: 15px; min-height: 34px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--ink); }
+.grantform input.addr { width: 24em; max-width: 100%; font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
+.grantform input.days { width: 5em; }
+.chips { display: inline-flex; gap: 4px; }
+button.chip { min-height: 28px; padding: 0 8px; font-size: 12.5px; }

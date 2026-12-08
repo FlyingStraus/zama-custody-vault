@@ -3,23 +3,56 @@ import { decodeEventLog, parseAbi, type Address, type Hex } from "viem";
 import { getDelegationExpiryContract, type EncryptedValue } from "@zama-fhe/sdk";
 import { sepolia as zamaSepolia } from "@zama-fhe/sdk/chains";
 import type { PreparedJoin } from "@zama-fhe/sdk/vaults";
-import { ADDR, AUDITOR, CLIENT, HALCYON, PARTNER, VAULT, CHAIN_ID, fmt, short, txUrl, addrUrl, DECIMALS } from "./config";
+import { ADDR, AUDITOR, CLIENT, HALCYON, PARTNER, VAULT, CHAIN_ID, fmt, short, txUrl, addrUrl, DECIMALS, ADDRESS_BOOK, type Contact } from "./config";
 import { connectWallet, makeZama, publicClient, type Zama } from "./zama";
 import { exportLog, loadLog, noteStep, saveLog, txStep, type Step } from "./runlog";
 import { EXPLAIN } from "./explain";
 
 const MOCK_ABI = parseAbi(["function mint(address to, uint256 amount)", "function balanceOf(address) view returns (uint256)"]);
-const BATCHER_ABI = parseAbi(["event Joined(uint256 indexed batchId, address indexed account, bytes32 amount)"]);
+const BATCHER_ABI = parseAbi([
+  "event Joined(uint256 indexed batchId, address indexed account, bytes32 amount)",
+  "function currentBatchId() view returns (uint256)",
+  "function batchCreatedAt(uint256) view returns (uint256)",
+  "function batchMinBatchAge(uint256) view returns (uint256)",
+]);
 const ACCESS_CONTRACTS = [
   { addr: ADDR.cshare, label: "Vault position (cShare)" },
   { addr: ADDR.cusdc, label: "Confidential USDC (cUSDC)" },
 ] as const;
-const PRESETS = [
-  { label: "Month-end administrator · 7 days", days: 7 },
-  { label: "Year-end audit · 90 days", days: 90 },
-  { label: "Quick check · 2 hours", days: 2 / 24 },
-];
-type Grant = { contract: Address; label: string; expiry: bigint };
+const PRESETS = [{ label: "2 h", days: 2 / 24 }, { label: "7 days", days: 7 }, { label: "30 days", days: 30 }, { label: "90 days", days: 90 }];
+type Grant = { contract: Address; label: string; delegate: Address; name: string; expiry: bigint };
+const BOOK_KEY = "velmora-book-v1";
+const loadBook = (): Contact[] => { try { const x = JSON.parse(localStorage.getItem(BOOK_KEY) || "null"); return Array.isArray(x) ? x : ADDRESS_BOOK; } catch { return ADDRESS_BOOK; } };
+const saveBook = (b: Contact[]) => { try { localStorage.setItem(BOOK_KEY, JSON.stringify(b)); } catch {} };
+const isAddr = (a: string) => /^0x[0-9a-fA-F]{40}$/.test(a);
+
+/** Countdown to the next deposit batch cut-off, read straight from the batcher (no wallet needed). */
+function useNextBatch() {
+  const [info, setInfo] = useState<{ id: bigint; at: number }>();
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  useEffect(() => {
+    const read = async () => {
+      try {
+        const id = await publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER_ABI, functionName: "currentBatchId" });
+        const [c, a] = await Promise.all([
+          publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER_ABI, functionName: "batchCreatedAt", args: [id] }),
+          publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER_ABI, functionName: "batchMinBatchAge", args: [id] }),
+        ]);
+        setInfo({ id, at: Number(c + a) });
+      } catch {}
+    };
+    read(); const r = setInterval(read, 60000); const s = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    return () => { clearInterval(r); clearInterval(s); };
+  }, []);
+  return info ? { id: info.id, left: info.at - now } : undefined;
+}
+const mmss = (s: number) => s <= 0 ? "now (waiting for the operator)" : `${Math.floor(s / 3600) ? Math.floor(s / 3600) + "h " : ""}${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m ${String(s % 60).padStart(2, "0")}s`;
+
+function BatchClock() {
+  const nb = useNextBatch();
+  return <div className="clock" title="Read from the deposit batcher: batchCreatedAt + batchMinBatchAge">
+    {nb ? <>Next deposit batch <b>#{String(nb.id)}</b> closes in <b className="mono">{mmss(nb.left)}</b></> : "Reading the batch schedule…"}</div>;
+}
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0].slice(0, 220);
 
 export default function App() {
@@ -33,6 +66,7 @@ export default function App() {
           <button role="tab" aria-selected={mode === "live"} onClick={() => setMode("live")}>Live (MetaMask)</button>
         </div>
       </header>
+      <BatchClock />
       {mode === "live" ? <Live /> : <Demo />}
       <footer className="mut">Sepolia testnet · vault {VAULT.id} · Zama SDK 3.9.2 · fictional partner and client</footer>
     </div>
@@ -53,9 +87,23 @@ function Live() {
   const [batch, setBatch] = useState<any>();
   const [grants, setGrants] = useState<Grant[]>([]);
   const [grantContract, setGrantContract] = useState<Address>(ADDR.cshare);
-  const [grantDays, setGrantDays] = useState(7);
+  const [grantDays, setGrantDays] = useState("7");
+  const [book, setBook] = useState<Contact[]>(loadBook);
+  const [to, setTo] = useState<string>(AUDITOR);
+  const [custom, setCustom] = useState("");
+  const [newName, setNewName] = useState("");
   const [sel, setSel] = useState<number>(-1);
-  const isAuditor = account?.toLowerCase() === AUDITOR.toLowerCase();
+  const delegates = useMemo(() => {
+    const m = new Map<string, Contact>();
+    for (const c of book) m.set(c.addr.toLowerCase(), c);
+    for (const s of log) if (s.kind === "grant" && s.detail?.startsWith("delegate ")) {
+      const a = s.detail.slice(9, 51) as Address; if (!m.has(a.toLowerCase())) m.set(a.toLowerCase(), { name: "Not in address book", addr: a, role: "custom" });
+    }
+    return [...m.values()];
+  }, [book, log]);
+  const target = (to === "__custom" ? custom : to) as Address;
+  const inBook = book.some((c) => c.addr.toLowerCase() === target.toLowerCase());
+  const isAuditor = !!account && delegates.some((c) => c.addr.toLowerCase() === account.toLowerCase()) && account.toLowerCase() !== HALCYON.toLowerCase();
   const isClient = account?.toLowerCase() === HALCYON.toLowerCase();
   const amt = BigInt(Math.max(0, Math.floor(Number(amount) || 0))) * 10n ** BigInt(DECIMALS);
 
@@ -78,9 +126,9 @@ function Live() {
 
   async function refresh() {
     setUsdc(await publicClient.readContract({ address: ADDR.usdc, abi: MOCK_ABI, functionName: "balanceOf", args: [HALCYON] }));
-    setGrants(await readGrants());
+    setGrants(await readGrants(delegates));
   }
-  useEffect(() => { refresh().catch(() => {}); }, [account]);
+  useEffect(() => { refresh().catch(() => {}); }, [account, delegates.length]);
 
   // Batch tracker: poll the batch the last join landed in.
   useEffect(() => {
@@ -144,17 +192,27 @@ function Live() {
     push(noteStep("decrypt-own", `${CLIENT} decrypts its ${label}: ${fmt(v)}`, { handle, clear: fmt(v), to: addr }));
   });
   const grant = () => run("Grant", async () => {
-    const exp = new Date(Date.now() + grantDays * 86400000 + 5 * 60000);
-    const r = await z!.sdk.delegations.delegateDecryption({ contractAddress: grantContract, delegateAddress: AUDITOR, expirationDate: exp });
+    if (!isAddr(target)) throw new Error("Enter a valid address (0x + 40 hex characters)");
+    const days = Number(grantDays);
+    if (!(days * 24 >= 1)) throw new Error("Access must last at least 1 hour (Zama's minimum)");
+    if (!inBook && !confirm(`${short(target)} is not in Velmora's address book. In production this needs a second approver. Continue?`)) return;
+    const exp = new Date(Date.now() + days * 86400000 + 5 * 60000);
+    const r = await z!.sdk.delegations.delegateDecryption({ contractAddress: grantContract, delegateAddress: target, expirationDate: exp });
     const label = ACCESS_CONTRACTS.find((c) => c.addr === grantContract)!.label;
-    push(await txStep("grant", `Grant the auditor read access to ${label} until ${exp.toISOString().slice(0, 16).replace("T", " ")} UTC`, r.txHash, { to: grantContract, detail: `delegate ${AUDITOR}` }));
+    const who = book.find((c) => c.addr.toLowerCase() === target.toLowerCase())?.name ?? short(target);
+    push(await txStep("grant", `Grant ${who} read access to ${label} for ${days >= 1 ? days + " days" : Math.round(days * 24) + " h"} (until ${exp.toISOString().slice(0, 16).replace("T", " ")} UTC)`, r.txHash, { to: grantContract, detail: `delegate ${target}` }));
     await refresh();
   });
-  const revoke = (contract: Address, label: string) => run("Revoke", async () => {
-    const r = await z!.sdk.delegations.revokeDelegation({ contractAddress: contract, delegateAddress: AUDITOR });
-    push(await txStep("revoke", `Revoke the auditor's access to ${label}`, r.txHash, { to: contract }));
+  const revoke = (g: Grant) => run("Revoke", async () => {
+    const r = await z!.sdk.delegations.revokeDelegation({ contractAddress: g.contract, delegateAddress: g.delegate });
+    push(await txStep("revoke", `Revoke ${g.name}'s access to ${g.label}`, r.txHash, { to: g.contract, detail: `delegate ${g.delegate}` }));
     await refresh();
   });
+  const addContact = () => {
+    if (!isAddr(custom) || !newName.trim()) { setErr("Address book: enter a name and a valid address"); return; }
+    const b = [...book.filter((c) => c.addr.toLowerCase() !== custom.toLowerCase()), { name: newName.trim(), addr: custom as Address, role: "pre-approved" }];
+    setBook(b); saveBook(b); setTo(custom); setNewName("");
+  };
   const auditorRead = (contract: Address, label: string) => run("Auditor decrypt", async () => {
     const t = z!.sdk.createToken(contract);
     try {
@@ -217,20 +275,29 @@ function Live() {
         </div>}
 
         <div className="card">
-          <h2>Read access</h2>
+          <h2>Read access <span className="mut">who may decrypt {CLIENT}'s values, and until when</span></h2>
           {isClient && <div className="grantform">
-            <label>To <code>{short(AUDITOR)}</code> (auditor)</label>
-            <select value={grantContract} onChange={(e) => setGrantContract(e.target.value as Address)}>{ACCESS_CONTRACTS.map((c) => <option key={c.addr} value={c.addr}>{c.label}</option>)}</select>
-            <select value={grantDays} onChange={(e) => setGrantDays(Number(e.target.value))}>{PRESETS.map((p) => <option key={p.label} value={p.days}>{p.label}</option>)}</select>
-            <button onClick={grant} disabled={!!busy}>Grant</button>
+            <label>To <select value={to} onChange={(e) => setTo(e.target.value)}>
+              {book.map((c) => <option key={c.addr} value={c.addr}>{c.name} · {short(c.addr)}</option>)}
+              <option value="__custom">Other address…</option></select></label>
+            {to === "__custom" && <>
+              <input className="addr" placeholder="0x…" value={custom} onChange={(e) => setCustom(e.target.value.trim())} />
+              <input placeholder="Name (to add to the book)" value={newName} onChange={(e) => setNewName(e.target.value)} />
+              <button onClick={addContact} disabled={!isAddr(custom) || !newName.trim()}>Add to address book</button>
+              {isAddr(custom) && !inBook && <span className="warn">Not in the address book: needs a second approver in production</span>}
+            </>}
+            <label>Read <select value={grantContract} onChange={(e) => setGrantContract(e.target.value as Address)}>{ACCESS_CONTRACTS.map((c) => <option key={c.addr} value={c.addr}>{c.label}</option>)}</select></label>
+            <label>For <input className="days" inputMode="decimal" value={grantDays} onChange={(e) => setGrantDays(e.target.value.replace(/[^0-9.]/g, ""))} /> days</label>
+            <span className="chips">{PRESETS.map((p) => <button key={p.label} className="chip" onClick={() => setGrantDays(String(+p.days.toFixed(4)))}>{p.label}</button>)}</span>
+            <button className="primary" onClick={grant} disabled={!!busy}>Grant access</button>
           </div>}
-          <p className="mut">Active grants, read from the ACL contract on every load:</p>
+          <p className="mut">Active grants, read from Zama's ACL contract on every load:</p>
           {grants.filter((g) => g.expiry > BigInt(now)).length === 0 ? <p className="mut">None.</p> :
-            grants.filter((g) => g.expiry > BigInt(now)).map((g) => <div key={g.contract} className="grant">
-              Auditor {short(AUDITOR)} · {g.label} · until {new Date(Number(g.expiry) * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC
-              {isClient && <button onClick={() => revoke(g.contract, g.label)} disabled={!!busy}>Revoke</button>}
+            grants.filter((g) => g.expiry > BigInt(now)).map((g) => <div key={g.contract + g.delegate} className="grant">
+              <span><b>{g.name}</b> {short(g.delegate)} · {g.label} · until {new Date(Number(g.expiry) * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC</span>
+              {isClient && <button onClick={() => revoke(g)} disabled={!!busy}>Revoke</button>}
             </div>)}
-          {isAuditor && <div className="row-btns">{ACCESS_CONTRACTS.map((c) => <button key={c.addr} onClick={() => auditorRead(c.addr, c.label)} disabled={!!busy}>Auditor: read {c.label}</button>)}</div>}
+          {isAuditor && <div className="row-btns">{ACCESS_CONTRACTS.map((c) => <button key={c.addr} onClick={() => auditorRead(c.addr, c.label)} disabled={!!busy}>As {short(account)}: read {CLIENT}'s {c.label}</button>)}</div>}
         </div>
         {busy && <p className="busy">{busy}… confirm in MetaMask if asked.</p>}
         {err && <p className="err">{err}</p>}
@@ -242,12 +309,12 @@ function Live() {
   );
 }
 
-async function readGrants(): Promise<Grant[]> {
+async function readGrants(people: Contact[]): Promise<Grant[]> {
   const out: Grant[] = [];
-  for (const c of ACCESS_CONTRACTS) {
-    const call = getDelegationExpiryContract(zamaSepolia.aclContractAddress as Address, HALCYON, AUDITOR, c.addr);
+  for (const p of people) for (const c of ACCESS_CONTRACTS) {
+    const call = getDelegationExpiryContract(zamaSepolia.aclContractAddress as Address, HALCYON, p.addr, c.addr);
     const expiry = (await publicClient.readContract(call as any)) as bigint;
-    if (expiry > 0n) out.push({ contract: c.addr, label: c.label, expiry });
+    if (expiry > 0n) out.push({ contract: c.addr, label: c.label, delegate: p.addr, name: p.name, expiry });
   }
   return out;
 }

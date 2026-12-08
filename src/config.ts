@@ -38,3 +38,10 @@ export const fmt = (v: bigint, d = DECIMALS) => {
 export const short = (a?: string) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : "");
 export const txUrl = (h: string) => `${EXPLORER}/tx/${h}`;
 export const addrUrl = (a: string) => `${EXPLORER}/address/${a}`;
+
+// Address book: parties Velmora has pre-approved to receive read access (fictional names).
+// A grant to an address outside the book is allowed but flagged for a second approval.
+export type Contact = { name: string; addr: Address; role: string };
+export const ADDRESS_BOOK: Contact[] = [
+  { name: "Northgate Audit (fictional)", addr: AUDITOR, role: "Year-end auditor" },
+];
