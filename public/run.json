@@ -1,0 +1,16 @@
+{
+  "app": "velmora-confidential-yield",
+  "network": "sepolia",
+  "exportedAt": "2026-12-08T10:11:34.072Z",
+  "steps": [
+    {
+      "kind": "mint",
+      "title": "Mint 250,000 mock USDC (testnet only)",
+      "tx": "0x0a515e114aaf3ffda3be7619ae4b144a1ea6d8d28a02602ed3ce3856965a7f5f",
+      "block": "12294752",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x9b5cd13b8efbb58dc25a05cf411d8056058adfff",
+      "time": "2026-12-08T10:07:00.000Z"
+    }
+  ]
+}
