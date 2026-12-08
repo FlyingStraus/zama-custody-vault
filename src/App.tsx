@@ -39,9 +39,15 @@ async function scanLogs(q: { address: Address; event?: any; args?: any; topics?:
   const out: any[] = [];
   for (let to = head; to > head - maxBlocks && to > 0n; to -= 5000n) {
     const from = to > 4999n ? to - 4999n : 0n;
-    const page = q.event
-      ? await publicClient.getLogs({ address: q.address, event: q.event, args: q.args, fromBlock: from, toBlock: to })
-      : ((await publicClient.request({ method: "eth_getLogs", params: [{ address: q.address, topics: q.topics, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${to.toString(16)}` }] } as any)) as any[]);
+    let page: any[] = [];
+    for (let attempt = 0; ; attempt++) {
+      try {
+        page = q.event
+          ? await publicClient.getLogs({ address: q.address, event: q.event, args: q.args, fromBlock: from, toBlock: to })
+          : ((await publicClient.request({ method: "eth_getLogs", params: [{ address: q.address, topics: q.topics, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${to.toString(16)}` }] } as any)) as any[]);
+        break;
+      } catch (e) { if (attempt >= 2) throw e; await new Promise((r) => setTimeout(r, 600 * (attempt + 1))); }
+    }
     out.unshift(...page);
   }
   return out;
@@ -286,23 +292,30 @@ function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address
   </>;
 }
 
-/* Grants: when (ACL events) + until (ACL expiry read). */
+/* Grants. Who has access and until when: a direct ACL read per (delegate, contract), always reliable.
+   When it was granted: the latest grant event, best effort (log search can fail on the public RPC). */
 type GrantRow = { delegate: Address; contract: Address; grantedAt?: number; expiry: bigint; tx?: Hex };
 const EXPIRY_ABI = parseAbi(["function getUserDecryptionDelegationExpirationDate(address,address,address) view returns (uint64)"]);
-async function readGrants(delegator: Address): Promise<GrantRow[]> {
-  const logs = await scanLogs({ address: ACL, topics: [[...ACL_TOPICS], pad(delegator)] }, 30000n);
-  const latest = new Map<string, { log: any; grant: boolean; delegate: Address; contract: Address }>();
-  for (const l of logs) {
-    const g = decodeDelegatedForUserDecryption(l), r = g ? null : decodeRevokedDelegationForUserDecryption(l);
-    const e = g ?? r; if (!e) continue;
-    latest.set(`${e.delegate.toLowerCase()}|${e.contractAddress.toLowerCase()}`, { log: l, grant: !!g, delegate: e.delegate, contract: e.contractAddress });
-  }
-  const rows: GrantRow[] = [];
+const expiryOf = (delegator: Address, delegate: Address, contract: Address) =>
+  publicClient.readContract({ address: ACL, abi: EXPIRY_ABI, functionName: "getUserDecryptionDelegationExpirationDate", args: [delegator, delegate, contract] });
+async function grantEvents(delegator: Address) {
+  try {
+    const logs = await scanLogs({ address: ACL, topics: [[...ACL_TOPICS], pad(delegator)] }, 15000n);
+    return logs.map((l) => ({ l, e: decodeDelegatedForUserDecryption(l) })).filter((x) => x.e);
+  } catch { return []; }
+}
+async function readGrants(delegator: Address, candidates: Address[]): Promise<GrantRow[]> {
+  const ev = await grantEvents(delegator);
+  const people = new Map<string, Address>();
+  for (const c of candidates) people.set(c.toLowerCase(), c);
+  for (const x of ev) people.set(x.e!.delegate.toLowerCase(), x.e!.delegate);
   const now = BigInt(Math.floor(Date.now() / 1000));
-  for (const v of latest.values()) {
-    if (!v.grant) continue;
-    const exp = await publicClient.readContract({ address: ACL, abi: EXPIRY_ABI, functionName: "getUserDecryptionDelegationExpirationDate", args: [delegator, v.delegate, v.contract] });
-    if (exp > now) rows.push({ delegate: v.delegate, contract: v.contract, grantedAt: await blockTime(BigInt(v.log.blockNumber)), expiry: exp, tx: v.log.transactionHash });
+  const rows: GrantRow[] = [];
+  for (const d of people.values()) for (const s of SHIELDED) {
+    const exp = await expiryOf(delegator, d, s.addr);
+    if (exp <= now) continue;
+    const last = [...ev].reverse().find((x) => same(x.e!.delegate, d) && same(x.e!.contractAddress, s.addr));
+    rows.push({ delegate: d, contract: s.addr, expiry: exp, tx: last?.l.transactionHash, grantedAt: last ? await blockTime(BigInt(last.l.blockNumber)) : undefined });
   }
   return rows;
 }
@@ -319,7 +332,7 @@ function WatchersTab({ z, push, run, busy }: { z: Zama; push: (s: Step) => void;
   const [rows, setRows] = useState<GrantRow[]>();
   const target = (to === "__new" ? custom : to) as Address;
   const nameOf = (a: string) => book.find((b) => same(b.addr, a))?.name ?? short(a);
-  const load = useCallback(() => readGrants(HALCYON).then(setRows).catch(() => setRows([])), []);
+  const load = useCallback(() => readGrants(HALCYON, book.map((b) => b.addr)).then(setRows).catch(() => setRows(undefined)), [book]);
   useEffect(() => { load(); }, [load]);
   const add = () => run("Add watcher", async () => {
     if (!isAddr(target)) throw new Error("Enter a valid wallet address");
@@ -373,15 +386,18 @@ function WatcherPage({ w, push, setErr }: PageProps) {
     setShown({}); setAccess(undefined);
     if (!account || !isAddr(target)) return;
     let stop = false;
-    readGrants(target as Address).catch(() => [] as GrantRow[]).then((grants) => {
-      if (stop) return;
+    (async () => {
+      const now = BigInt(Math.floor(Date.now() / 1000));
       const a: Record<string, { active: boolean; expiry: bigint; grantedAt?: number }> = {};
+      for (const s of SHIELDED) { const exp = await expiryOf(target as Address, account, s.addr); a[s.addr] = { active: exp > now, expiry: exp }; }
+      if (stop) return; setAccess({ ...a });
+      const ev = await grantEvents(target as Address);
       for (const s of SHIELDED) {
-        const g = grants.find((x) => same(x.delegate, account) && same(x.contract, s.addr));
-        a[s.addr] = g ? { active: true, expiry: g.expiry, grantedAt: g.grantedAt } : { active: false, expiry: 0n };
+        const last = [...ev].reverse().find((x) => same(x.e!.delegate, account) && same(x.e!.contractAddress, s.addr));
+        if (last && a[s.addr].active) a[s.addr].grantedAt = await blockTime(BigInt(last.l.blockNumber));
       }
-      setAccess(a);
-    });
+      if (!stop) setAccess({ ...a });
+    })().catch(() => {});
     return () => { stop = true; };
   }, [account, target]);
   const read = async (addr: Address, label: string) => {
