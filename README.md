@@ -1,6 +1,6 @@
 # Velmora Custody · confidential yield on Zama
 
-**Hosted app (with replay, no wallet needed):** _link to add_ · **Video (5–10 min):** _link to add_
+**Hosted app:** https://flyingstraus.github.io/zama-custody-vault/ (Replay tab: our run, no wallet needed) · **Video (5–10 min):** _link to add_
 
 A working Sepolia app showing how a crypto custodian would offer its clients yield on stablecoins
 through Zama's confidential vaults, and who can read what along the way. Velmora Custody, its
