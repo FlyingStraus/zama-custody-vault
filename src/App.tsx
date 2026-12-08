@@ -199,7 +199,8 @@ function AccountPage({ w, push, setErr }: PageProps) {
   </>;
 }
 
-type Tx = { batchId: bigint; joinTx: Hex; joinedAt: number; state: string; quitTx?: Hex; claimTx?: Hex; claimedBy?: string; dispatchedAt?: number };
+/** One row per batch: every join into the same batch adds to one encrypted position, and cancel (quit) returns all of it. */
+type Tx = { batchId: bigint; joins: { tx: Hex; at: number }[]; state: string; quitTx?: Hex; claimTx?: Hex; claimedBy?: string; dispatchedAt?: number };
 function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address; push: (s: Step) => void; run: Run; busy: string }) {
   const [from, setFrom] = useState<"USDC" | "cUSDC">("USDC");
   const [amount, setAmount] = useState("250000");
@@ -214,16 +215,22 @@ function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address
     const get = async (ev: any) => { try { return await viaBs(ev); } catch { return await scanLogs({ address: ADDR.depositBatcher, event: ev, args: { account: HALCYON } }, 10000n); } };
     const joins = await get(EV.Joined), quits = await get(EV.Quit), claims = await get(EV.Claimed);
     const list: Tx[] = [];
-    for (const j of joins.slice(-6).reverse()) {
-      const id = j.args.batchId as bigint;
+    const ids = [...new Set(joins.map((j: any) => j.args.batchId as bigint))].sort((a, b) => (a > b ? -1 : 1)).slice(0, 6);
+    for (const id of ids) {
+      const mine = joins.filter((j: any) => j.args.batchId === id);
+      const lastJoin = mine[mine.length - 1];
       const [st, d] = await Promise.all([
         publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER, functionName: "batchState", args: [id] }),
         publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER, functionName: "batchDispatchedAt", args: [id] }),
       ]);
-      const q = quits.find((x: any) => x.args.batchId === id), c = claims.find((x: any) => x.args.batchId === id);
+      const qs = quits.filter((x: any) => x.args.batchId === id), q = qs[qs.length - 1];
+      const quitAfterLastJoin = q && BigInt(q.blockNumber) >= BigInt(lastJoin.blockNumber);
+      const c = claims.find((x: any) => x.args.batchId === id);
       let claimedBy: string | undefined;
       if (c) { const tx = await publicClient.getTransaction({ hash: c.transactionHash }); claimedBy = same(tx.from, HALCYON) ? "you" : "Zama's operator"; }
-      list.push({ batchId: id, joinTx: j.transactionHash, joinedAt: j.time ?? await blockTime(j.blockNumber), state: q ? "canceled" : STATES[st], quitTx: q?.transactionHash, claimTx: c?.transactionHash, claimedBy, dispatchedAt: Number(d) || undefined });
+      const js = [];
+      for (const j of mine) js.push({ tx: j.transactionHash as Hex, at: j.time ?? await blockTime(j.blockNumber) });
+      list.push({ batchId: id, joins: js, state: quitAfterLastJoin ? "canceled" : STATES[st], quitTx: quitAfterLastJoin ? q.transactionHash : undefined, claimTx: c?.transactionHash, claimedBy, dispatchedAt: Number(d) || undefined });
     }
     setTxs(list);
   }, []);
@@ -295,14 +302,14 @@ function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address
         <div className="txmain">
           <span className={`status ${t.state}`}>{t.state === "settled" ? <span className="ching">✓</span> : t.state === "canceled" ? "×" : <span className="pulse" />}</span>
           <div><b>Batch <a href={batchUrl} target="_blank" rel="noreferrer">#{String(t.batchId)}</a></b> <span className="mut small">· <Shield size={11} /> amount encrypted</span>
-            <div className="mut small">Deposited {when(t.joinedAt)} · <a href={txUrl(t.joinTx)} target="_blank" rel="noreferrer">tx ↗</a>
+            <div className="mut small">{t.joins.length > 1 ? `${t.joins.length} deposits: ` : "Deposited "}{t.joins.map((j, k) => <span key={j.tx}>{k ? ", " : ""}{when(j.at)} <a href={txUrl(j.tx)} target="_blank" rel="noreferrer">↗</a></span>)}
               {t.state === "pending" && nb && nb.id === t.batchId && <> · closes in <span className="mono">{clock(nb.left)}</span></>}
               {t.state === "closed" && <> · batch closed{t.dispatchedAt ? ` ${when(t.dispatchedAt)}` : ""}, settling…</>}
               {t.state === "settled" && (t.claimTx ? <> · shares received ({t.claimedBy === "you" ? "you claimed" : "delivered by Zama's operator"}) <a href={txUrl(t.claimTx)} target="_blank" rel="noreferrer">↗</a></> : <> · settled, shares on the way</>)}
               {t.state === "canceled" && t.quitTx && <> · cancelled <a href={txUrl(t.quitTx)} target="_blank" rel="noreferrer">↗</a></>}</div></div>
         </div>
         <div className="txact">
-          {t.state === "pending" && <button onClick={() => cancel(t)} disabled={!!busy}>Cancel</button>}
+          {t.state === "pending" && <button onClick={() => { if (t.joins.length < 2 || confirm(`Cancel returns everything you deposited in batch #${t.batchId} (${t.joins.length} deposits), not just one. Continue?`)) cancel(t); }} disabled={!!busy} title="Returns your whole position in this batch">{t.joins.length > 1 ? `Cancel all ${t.joins.length}` : "Cancel"}</button>}
           {t.state === "settled" && !t.claimTx && <button onClick={() => claim(t)} disabled={!!busy}>Claim now</button>}
         </div>
       </div>)}
