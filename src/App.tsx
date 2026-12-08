@@ -6,6 +6,8 @@ import type { PreparedJoin } from "@zama-fhe/sdk/vaults";
 import { ADDR, AUDITOR, CLIENT, HALCYON, PARTNER, VAULT, CHAIN_ID, fmt, short, txUrl, addrUrl, DECIMALS, ADDRESS_BOOK, EXPLORER, type Contact } from "./config";
 const batchUrl = `${EXPLORER}/address/${ADDR.depositBatcher}#events`;
 const HIDDEN = "•••••";
+const ZERO = "0x0000000000000000000000000000000000000000000000000000000000000000";
+const EMPTY_MSG = (who: string, what: string) => `${who}: ${CLIENT} has no ${what} yet. The on-chain handle is empty (all zeros), so the SDK returns 0 without asking Zama and no permission is checked. Shield or deposit first, then try again.`;
 import { connectWallet, makeZama, publicClient, type Zama } from "./zama";
 import { exportLog, loadLog, noteStep, saveLog, txStep, type Step } from "./runlog";
 import { EXPLAIN } from "./explain";
@@ -194,6 +196,7 @@ function Live() {
   const decryptOwn = (addr: Address, label: string) => run("Decrypt", async () => {
     const t = z!.sdk.createToken(addr);
     const handle = (await t.confidentialBalanceOf(HALCYON)) as EncryptedValue;
+    if (handle === ZERO) { setErr(EMPTY_MSG("Decrypt", label)); return; }
     const v = await t.balanceOf(HALCYON);
     setClear((c) => ({ ...c, [addr]: fmt(v) }));
     push(noteStep("decrypt-own", `${CLIENT} decrypts its ${label}: ${fmt(v)}`, { handle, clear: fmt(v), to: addr }));
@@ -222,6 +225,8 @@ function Live() {
   };
   const auditorRead = (contract: Address, label: string) => run("Auditor decrypt", async () => {
     const t = z!.sdk.createToken(contract);
+    const handle = (await t.confidentialBalanceOf(HALCYON)) as EncryptedValue;
+    if (handle === ZERO) { setErr(EMPTY_MSG("Auditor read", label)); return; }
     try {
       const v = await t.decryptBalanceAs({ delegatorAddress: HALCYON });
       push(noteStep("auditor-decrypt", `Auditor decrypts ${CLIENT}'s ${label}: ${fmt(v)}`, { clear: fmt(v), to: contract, from: AUDITOR }));
