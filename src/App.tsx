@@ -205,7 +205,6 @@ function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address
   const [from, setFrom] = useState<"USDC" | "cUSDC">("USDC");
   const [amount, setAmount] = useState("250000");
   const [txs, setTxs] = useState<Tx[]>();
-  const [prepared, setPrepared] = useState<any>();
   const nb = useNextBatch();
   const amt = units(amount);
 
@@ -246,11 +245,12 @@ function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address
     const a = await t.approveUnderlying(amt); push(await txStep("approve", `Approve the cUSDC wrapper for ${fmt(amt)} USDC`, a.txHash));
     const r = await t.wrap(amt); push(await txStep("shield", `Shield ${fmt(amt)} USDC into cUSDC`, r.txHash));
   });
-  const prepare = () => run("Prepare deposit", async () => setPrepared(await z.vaults.prepareDeposit(VAULT, { account, amount: amt })));
+  // One click: the SDK prepares the unsigned call (encrypting the amount in the browser), the wallet signs it.
+  // In production, a custodian's policy engine would approve the prepared call before its MPC signer signs.
   const deposit = () => run("Deposit", async () => {
+    const prepared = await z.vaults.prepareDeposit(VAULT, { account, amount: amt });
     for (const c of prepared.calls) {
       const tx = await send(c);
-      setPrepared(undefined);
       try {
         const r = await publicClient.waitForTransactionReceipt({ hash: tx, timeout: 180000 });
         let batchId: string | undefined, handle: string | undefined;
@@ -275,10 +275,10 @@ function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address
     <section className="card swap">
       <div className="swaprow">
         <label className="amount"><span className="mut small">Amount</span>
-          <input inputMode="numeric" value={amount} onChange={(e) => { setAmount(e.target.value.replace(/[^0-9]/g, "")); setPrepared(undefined); }} /></label>
+          <input inputMode="numeric" value={amount} onChange={(e) => { setAmount(e.target.value.replace(/[^0-9]/g, "")) }} /></label>
         <div className="tokens">
-          <button aria-pressed={from === "USDC"} onClick={() => { setFrom("USDC"); setPrepared(undefined); }}>USDC</button>
-          <button aria-pressed={from === "cUSDC"} onClick={() => { setFrom("cUSDC"); setPrepared(undefined); }}><Shield size={12} /> cUSDC</button>
+          <button aria-pressed={from === "USDC"} onClick={() => { setFrom("USDC") }}>USDC</button>
+          <button aria-pressed={from === "cUSDC"} onClick={() => { setFrom("cUSDC") }}><Shield size={12} /> cUSDC</button>
         </div>
       </div>
       {from === "USDC" ? <>
@@ -287,13 +287,7 @@ function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address
           <button className="ghost" onClick={mint} disabled={!!busy}>Get test USDC</button></div>
       </> : <>
         <p className="hint"><Shield size={12} /> cUSDC → vault. Joins batch {nb ? <b>#{String(nb.id)}</b> : "…"}, closing in <b className="mono">{nb ? clock(nb.left) : "…"}</b>. The amount is encrypted in your browser.</p>
-        {!prepared ? <button className="pri big" onClick={prepare} disabled={!!busy}>{busy === "Prepare deposit" ? "Preparing…" : `Deposit ${fmt(amt)} cUSDC`}</button>
-          : <div className="prep">
-            <details><summary className="small">Transaction for {PARTNER}'s approval ({prepared.calls.length} call)</summary>
-              {prepared.calls.map((c: any, i: number) => <div key={i} className="small mono">{c.kind} → {short(c.to)} · amount encrypted</div>)}
-              <div className="small mut">Approved by ops@velmora · 2 of 2 (stand-in for the policy engine)</div></details>
-            <div className="row"><button className="pri big" onClick={deposit} disabled={!!busy}>{busy === "Deposit" ? "Confirm in your wallet…" : "Sign and deposit"}</button><button className="ghost" onClick={() => setPrepared(undefined)}>Back</button></div>
-          </div>}
+        <button className="pri big" onClick={deposit} disabled={!!busy}>{busy === "Deposit" ? "Encrypting, then confirm in your wallet…" : `Deposit ${fmt(amt)} cUSDC`}</button>
       </>}
     </section>
     <section className="card">
