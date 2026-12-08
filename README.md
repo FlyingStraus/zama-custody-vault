@@ -118,7 +118,9 @@ Accounts in the run: Halcyon `0x0D4eA9A391C15db5Cde9E36274faf119DbbD4215`, watch
 | Mint 250,000 mock USDC (testnet only) | [`0x0a515e11…`](https://sepolia.etherscan.io/tx/0x0a515e114aaf3ffda3be7619ae4b144a1ea6d8d28a02602ed3ce3856965a7f5f) |
 | Approve the cUSDC wrapper | [`0xef9f6a40…`](https://sepolia.etherscan.io/tx/0xef9f6a406427177d594c1dd4c75d9415018fa55585b1bc8a0ee23dba9d0a90ae) |
 | Shield 250,000 USDC → cUSDC | [`0x26389e5c…`](https://sepolia.etherscan.io/tx/0x26389e5c6dac8a292ca175b31c287bec57336f19cba5ba4dcbabe6156b840f60) |
-| Deposit into batch #2133 (encrypted) | [`0xb6bd8b97…`](https://sepolia.etherscan.io/tx/0xb6bd8b97f6086f456dda9218b3fa15c77421eca948a8b88c560078d4292ec580) |
+| Deposit 50,000 cUSDC into batch #2133 (amount encrypted) | [`0xb6bd8b97…`](https://sepolia.etherscan.io/tx/0xb6bd8b97f6086f456dda9218b3fa15c77421eca948a8b88c560078d4292ec580) |
+| Batch #2133 closed at the cut-off (Zama's operator) | [`0xe383191a…`](https://sepolia.etherscan.io/tx/0xe383191a454b31c98fa7f3af3ab2f91f52e0dcb33db59ecaf97353980a8bc090) |
+| Batch #2133 settled, share price 1.000000 (Zama's operator) | [`0x3f575589…`](https://sepolia.etherscan.io/tx/0x3f575589495d8595492ae2e4c82f98b01760b86eb15d0b65956718353a91eb9f) |
 | Claim shares, batch #2133 | [`0x6a46f6aa…`](https://sepolia.etherscan.io/tx/0x6a46f6aacdab8864d4848133042a148714b6817d7bdbd1c95331011341250b32) |
 | Grant watcher: cUSDC, 2 hours | [`0x21e6eaae…`](https://sepolia.etherscan.io/tx/0x21e6eaae8449c7aa504279ed00ef8a4f83c3e1a3a1b991b50e8e075451235579) |
 | Grant watcher: vault shares, 7 days | [`0xbb177d4c…`](https://sepolia.etherscan.io/tx/0xbb177d4c87a9fb35d521bfb562c32eb080eeffd6265c4a3ce780cb9b432a4dbe) |

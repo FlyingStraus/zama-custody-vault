@@ -15,6 +15,16 @@
       "time": "2026-12-08T10:07:00.000Z"
     },
     {
+      "kind": "grant",
+      "title": "Grant Northgate Audit read access to Halcyon's cUSDC for 2 hours (watcher set up before the deposit)",
+      "tx": "0x21e6eaae8449c7aa504279ed00ef8a4f83c3e1a3a1b991b50e8e075451235579",
+      "block": "12294814",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "time": "2026-12-08T10:20:48.000Z",
+      "detail": "delegate 0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
       "kind": "approve",
       "title": "Approve the cUSDC wrapper to take 250,000 USDC",
       "tx": "0xef9f6a406427177d594c1dd4c75d9415018fa55585b1bc8a0ee23dba9d0a90ae",
@@ -34,7 +44,7 @@
     },
     {
       "kind": "join",
-      "title": "Deposit cUSDC into batch #2133, amount encrypted in the browser",
+      "title": "Deposit 50,000 cUSDC into batch #2133 (on-chain the amount is only an encrypted handle)",
       "tx": "0xb6bd8b97f6086f456dda9218b3fa15c77421eca948a8b88c560078d4292ec580",
       "block": "12294830",
       "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
@@ -45,21 +55,25 @@
     },
     {
       "kind": "dispatched",
-      "title": "Batch #2133 closed by Zama's operator; only its total is decrypted",
-      "time": "2026-12-08T10:25:21.483Z",
+      "title": "Batch #2133 closed at its cut-off (sent by Zama's operator); only the batch total goes for decryption",
+      "time": "2026-12-08T10:25:00.000Z",
       "batchId": "2133",
-      "detail": "observed with readBatch"
+      "detail": "BatchDispatched",
+      "tx": "0xe383191a454b31c98fa7f3af3ab2f91f52e0dcb33db59ecaf97353980a8bc090",
+      "from": "0xa90b53dd02b09eb978764ac136a6c59326bf78b7"
     },
     {
       "kind": "finalized",
-      "title": "Batch #2133 settled in the vault; exchange rate frozen (1.000000)",
-      "time": "2026-12-08T10:27:17.250Z",
+      "title": "Batch #2133 settled: total decrypted with a KMS proof, USDC into the vault, share price frozen at 1.000000",
+      "time": "2026-12-08T10:27:00.000Z",
       "batchId": "2133",
-      "detail": "exchange rate 1000000 / 10^6"
+      "detail": "BatchFinalized, exchangeRate 1000000",
+      "tx": "0x3f575589495d8595492ae2e4c82f98b01760b86eb15d0b65956718353a91eb9f",
+      "from": "0x974b27af6914f9a5976c777d840ff5f406f3f828"
     },
     {
       "kind": "claim",
-      "title": "Claim vault shares from batch #2133 (sent by Halcyon; anyone may)",
+      "title": "Claim Halcyon's vault shares from batch #2133 (sent by Halcyon; anyone may)",
       "tx": "0x6a46f6aacdab8864d4848133042a148714b6817d7bdbd1c95331011341250b32",
       "block": "12294845",
       "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
@@ -69,25 +83,15 @@
     },
     {
       "kind": "decrypt-own",
-      "title": "Halcyon decrypts its vault shares: 50,000",
+      "title": "Halcyon decrypts its vault shares: 50,000 (50,000 cUSDC at 1.000000)",
       "time": "2026-12-08T10:29:31.957Z",
       "handle": "0xb7d171a6f55b3ae7b9bfa3718f0e76da43d5fdef49ff0000000000aa36a70500",
       "clear": "50,000",
       "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70"
     },
     {
-      "kind": "grant",
-      "title": "Grant Northgate Audit read access to cUSDC for 2 hours",
-      "tx": "0x21e6eaae8449c7aa504279ed00ef8a4f83c3e1a3a1b991b50e8e075451235579",
-      "block": "12294814",
-      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
-      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
-      "time": "2026-12-08T10:20:48.000Z",
-      "detail": "delegate 0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
-    },
-    {
       "kind": "auditor-decrypt",
-      "title": "Watcher Northgate Audit decrypts Halcyon's cUSDC: 200,000",
+      "title": "Watcher decrypts Halcyon's cUSDC with its own key: 200,000 (250,000 shielded \u2212 50,000 deposited)",
       "time": "2026-12-08T10:30:49.153Z",
       "clear": "200,000",
       "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
