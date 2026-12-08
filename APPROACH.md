@@ -1,6 +1,6 @@
 # Approach
 
-_Draft by Claude for Alzhan's edits: rewrite in your own words before sending._
+_Draft, to be finalised before submission._
 
 ## Product feedback: an empty balance reads as 0, with no permission check
 
