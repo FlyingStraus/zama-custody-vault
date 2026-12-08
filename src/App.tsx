@@ -7,7 +7,6 @@ import { ADDR, AUDITOR, CLIENT, HALCYON, PARTNER, VAULT, CHAIN_ID, fmt, short, t
 const batchUrl = `${EXPLORER}/address/${ADDR.depositBatcher}#events`;
 const HIDDEN = "•••••";
 const ZERO = "0x0000000000000000000000000000000000000000000000000000000000000000";
-const EMPTY_MSG = (who: string, what: string) => `${who}: ${CLIENT} has no ${what} yet. The on-chain handle is empty (all zeros), so the SDK returns 0 without asking Zama and no permission is checked. Shield or deposit first, then try again.`;
 import { connectWallet, makeZama, publicClient, type Zama } from "./zama";
 import { exportLog, loadLog, noteStep, saveLog, txStep, type Step } from "./runlog";
 import { EXPLAIN } from "./explain";
@@ -223,7 +222,7 @@ function Live() {
   const decryptOwn = (addr: Address, label: string) => run("Decrypt", async () => {
     const t = z!.sdk.createToken(addr);
     const handle = (await t.confidentialBalanceOf(HALCYON)) as EncryptedValue;
-    if (handle === ZERO) { setErr(EMPTY_MSG("Decrypt", label)); return; }
+    if (handle === ZERO) { setClear((c) => ({ ...c, [addr]: "0" })); return; } // no encrypted value yet: it is simply 0
     const v = await t.balanceOf(HALCYON);
     setClear((c) => ({ ...c, [addr]: fmt(v) }));
     push(noteStep("decrypt-own", `${CLIENT} decrypts its ${label}: ${fmt(v)}`, { handle, clear: fmt(v), to: addr }));
@@ -258,7 +257,7 @@ function Live() {
       return;
     }
     const handle = (await t.confidentialBalanceOf(HALCYON)) as EncryptedValue;
-    if (handle === ZERO) { setErr(`Permission OK (until ${new Date(Number(st.expiryTimestamp) * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC), but ${CLIENT} has no ${label} yet: the balance handle is empty, so it reads as 0.`); return; }
+    if (handle === ZERO) { push(noteStep("auditor-decrypt", `Auditor ${short(account)} reads ${CLIENT}'s ${label}: 0`, { clear: "0", to: contract, from: account })); return; }
     try {
       const v = await t.decryptBalanceAs({ delegatorAddress: HALCYON });
       push(noteStep("auditor-decrypt", `Auditor decrypts ${CLIENT}'s ${label}: ${fmt(v)}`, { clear: fmt(v), to: contract, from: AUDITOR }));
@@ -312,7 +311,7 @@ function Live() {
         {batchRef && <div className="card">
           <h2>Batch <a href={batchUrl} target="_blank" rel="noreferrer">#{lastJoin!.batchId}</a> <span className="mut">deposit batcher {short(ADDR.depositBatcher)}</span></h2>
           <p>State: <b>{batch?.state ?? "reading…"}</b>{batch?.state === "pending" && due !== undefined && <> · cut-off {due > 0 ? `in ${Math.ceil(due / 60)} min` : "reached, waiting for the operator"}</>}</p>
-          {batch?.state === "finalized" && "exchangeRate" in batch && <p className="mut">Exchange rate frozen: {String(batch.exchangeRate.rate)} / 10^{batch.exchangeRate.decimals}</p>}
+          {batch?.state === "finalized" && <p className="mut">Settled: the batch total is in the vault. Claim to receive {CLIENT}'s vault shares (anyone may send the claim; on Sepolia Zama's operator sometimes does it for you).</p>}
           <div className="row-btns">
             {isClient && (batch?.actions ? batch.actions.includes("quit") : batch?.state === "pending") && <button onClick={cancel} disabled={!!busy}>Cancel (quit)</button>}
             {isClient && (batch?.actions ? batch.actions.includes("claim") : batch?.state === "finalized") && <button onClick={claim} disabled={!!busy}>Claim shares</button>}
