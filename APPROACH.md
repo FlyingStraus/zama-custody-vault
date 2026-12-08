@@ -42,10 +42,11 @@ decrypt (which Zama checks itself) worked. Access is now read directly from the 
 
 ## Where the time went
 
-_Fill in honestly._ About _N_ focused hours, plus batch waits (~1 hour each on Sepolia):
-- reading the vault docs and the SDK, and choosing the custodian angle: _h_
-- the deposit, batch and claim flow: _h_
-- watchers (grant, list, revoke, watcher page): _h_
-- UI iterations (several layouts tried before this one): _h_
-- RPC reliability (log limits, fallbacks, Blockscout): _h_
-- README, this file, the video: _h_
+About 5 focused hours, plus batch waits (about an hour each on Sepolia; I worked on the app while
+they ran):
+- reading the vault docs and the SDK, choosing the custodian angle: ~1 h
+- shield, deposit, batch tracking, cancel and claim: ~1 h
+- watchers (grant, list with dates, revoke, watcher page): ~45 min
+- UI: tried several layouts before this one: ~1 h
+- RPC reliability (log-range limits, fallbacks, Blockscout): ~30 min
+- README, this file, the video: ~45 min
