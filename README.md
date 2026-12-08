@@ -82,6 +82,8 @@ API key. Mock USDC on Sepolia has a public `mint` ("Get test USDC").
 | `VITE_CLIENT_ADDRESS` | web app | `0x0D4eA9A391C15db5Cde9E36274faf119DbbD4215` |
 | `VITE_AUDITOR_ADDRESS` | web app | `0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204` |
 | `PRIVATE_KEY` | `scripts/` only (server-side signer example) | none; never commit a real key |
+| `RPC_URL` | `scripts/` only | `https://ethereum-sepolia-rpc.publicnode.com` |
+| `AMOUNT_USDC` | `scripts/` only (deposit amount, whole USDC) | `250000` |
 
 ### Swapping MetaMask for an MPC signer
 
