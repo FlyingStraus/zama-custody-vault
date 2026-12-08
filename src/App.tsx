@@ -1,445 +1,440 @@
-import { useEffect, useMemo, useState } from "react";
-import { decodeEventLog, parseAbi, type Address, type Hex } from "viem";
-import { getDelegationExpiryContract, type EncryptedValue } from "@zama-fhe/sdk";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { decodeEventLog, pad, parseAbi, type Address, type Hex } from "viem";
+import { ACL_TOPICS, decodeDelegatedForUserDecryption, decodeRevokedDelegationForUserDecryption, type EncryptedValue } from "@zama-fhe/sdk";
 import { sepolia as zamaSepolia } from "@zama-fhe/sdk/chains";
-import type { PreparedJoin } from "@zama-fhe/sdk/vaults";
-import { ADDR, AUDITOR, CLIENT, HALCYON, PARTNER, VAULT, CHAIN_ID, fmt, short, txUrl, addrUrl, DECIMALS, ADDRESS_BOOK, EXPLORER, type Contact } from "./config";
-const batchUrl = `${EXPLORER}/address/${ADDR.depositBatcher}#events`;
-const HIDDEN = "•••••";
-const ZERO = "0x0000000000000000000000000000000000000000000000000000000000000000";
+import { ADDR, CHAIN_ID, CLIENT, EXPLORER, HALCYON, PARTNER, VAULT, ADDRESS_BOOK, DECIMALS, addrUrl, fmt, short, txUrl, type Contact } from "./config";
 import { connectWallet, makeZama, publicClient, type Zama } from "./zama";
 import { exportLog, loadLog, noteStep, saveLog, txStep, type Step } from "./runlog";
-import { EXPLAIN } from "./explain";
 
-const MOCK_ABI = parseAbi(["function mint(address to, uint256 amount)", "function balanceOf(address) view returns (uint256)"]);
-const BATCHER_ABI = parseAbi([
+/* ---------- chain constants ---------- */
+const ACL = zamaSepolia.aclContractAddress as Address;
+const ZERO = "0x0000000000000000000000000000000000000000000000000000000000000000";
+const ERC20 = parseAbi(["function mint(address to, uint256 amount)", "function balanceOf(address) view returns (uint256)"]);
+const BATCHER = parseAbi([
   "event Joined(uint256 indexed batchId, address indexed account, bytes32 amount)",
+  "event Quit(uint256 indexed batchId, address indexed account, bytes32 amount)",
+  "event Claimed(uint256 indexed batchId, address indexed account, bytes32 amount)",
   "function currentBatchId() view returns (uint256)",
   "function batchCreatedAt(uint256) view returns (uint256)",
   "function batchMinBatchAge(uint256) view returns (uint256)",
   "function batchState(uint256) view returns (uint8)",
   "function batchDispatchedAt(uint256) view returns (uint256)",
 ]);
-const ACCESS_CONTRACTS = [
-  { addr: ADDR.cshare, label: "Vault position (cShare)" },
-  { addr: ADDR.cusdc, label: "Confidential USDC (cUSDC)" },
+const EV = { Joined: BATCHER[0], Quit: BATCHER[1], Claimed: BATCHER[2] };
+const STATES = ["pending", "closed", "settled", "canceled"] as const;
+const SHIELDED = [
+  { addr: ADDR.cusdc, sym: "cUSDC", label: "cUSDC balance" },
+  { addr: ADDR.cshare, sym: "cShare", label: "vault shares" },
 ] as const;
-const PRESETS = [{ label: "2 h", days: 2 / 24 }, { label: "7 days", days: 7 }, { label: "30 days", days: 30 }, { label: "90 days", days: 90 }];
-type Grant = { contract: Address; label: string; delegate: Address; name: string; expiry: bigint };
-const BOOK_KEY = "velmora-book-v1";
-const loadBook = (): Contact[] => { try { const x = JSON.parse(localStorage.getItem(BOOK_KEY) || "null"); return Array.isArray(x) ? x : ADDRESS_BOOK; } catch { return ADDRESS_BOOK; } };
-const saveBook = (b: Contact[]) => { try { localStorage.setItem(BOOK_KEY, JSON.stringify(b)); } catch {} };
+const batchUrl = `${EXPLORER}/address/${ADDR.depositBatcher}#events`;
+const when = (sec: number | bigint) => new Date(Number(sec) * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0].slice(0, 200);
 const isAddr = (a: string) => /^0x[0-9a-fA-F]{40}$/.test(a);
+const units = (v: string) => BigInt(Math.max(0, Math.floor(Number(v) || 0))) * 10n ** BigInt(DECIMALS);
+const same = (a?: string, b?: string) => !!a && !!b && a.toLowerCase() === b.toLowerCase();
 
-/** Countdown to the next deposit batch cut-off, read straight from the batcher (no wallet needed). */
+/** Logs over the last ~maxBlocks, in 5,000-block pages (the public RPC's limit). */
+async function scanLogs(q: { address: Address; event?: any; args?: any; topics?: any[] }, maxBlocks = 30000n) {
+  const head = await publicClient.getBlockNumber();
+  const out: any[] = [];
+  for (let to = head; to > head - maxBlocks && to > 0n; to -= 5000n) {
+    const from = to > 4999n ? to - 4999n : 0n;
+    const page = q.event
+      ? await publicClient.getLogs({ address: q.address, event: q.event, args: q.args, fromBlock: from, toBlock: to })
+      : ((await publicClient.request({ method: "eth_getLogs", params: [{ address: q.address, topics: q.topics, fromBlock: `0x${from.toString(16)}`, toBlock: `0x${to.toString(16)}` }] } as any)) as any[]);
+    out.unshift(...page);
+  }
+  return out;
+}
+const blockTime = async (bn: bigint | string) => Number((await publicClient.getBlock({ blockNumber: BigInt(bn) })).timestamp);
+
+/* ---------- shared UI ---------- */
+function Shield({ size = 14 }: { size?: number }) {
+  return <svg className="shield" width={size} height={size} viewBox="0 0 24 24" aria-label="shielded" role="img">
+    <path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="currentColor" /><path d="m8.5 12 2.5 2.5 4.5-5" stroke="var(--bg)" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+}
 function useNextBatch() {
   const [info, setInfo] = useState<{ id: bigint; at: number }>();
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
     const read = async () => {
       try {
-        const id = await publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER_ABI, functionName: "currentBatchId" });
+        const id = await publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER, functionName: "currentBatchId" });
         const [c, a] = await Promise.all([
-          publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER_ABI, functionName: "batchCreatedAt", args: [id] }),
-          publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER_ABI, functionName: "batchMinBatchAge", args: [id] }),
+          publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER, functionName: "batchCreatedAt", args: [id] }),
+          publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER, functionName: "batchMinBatchAge", args: [id] }),
         ]);
         setInfo({ id, at: Number(c + a) });
       } catch {}
     };
-    read(); const r = setInterval(read, 60000); const s = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    read(); const r = setInterval(read, 30000); const s = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
     return () => { clearInterval(r); clearInterval(s); };
   }, []);
   return info ? { id: info.id, left: info.at - now } : undefined;
 }
-const mmss = (s: number) => s <= 0 ? "now (waiting for the operator)" : `${Math.floor(s / 3600) ? Math.floor(s / 3600) + "h " : ""}${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m ${String(s % 60).padStart(2, "0")}s`;
+const clock = (s: number) => s <= 0 ? "closing now" : `${Math.floor(s / 3600) ? Math.floor(s / 3600) + "h " : ""}${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
-function NextBatchNote() {
-  const nb = useNextBatch();
-  return <div className="mut">{nb ? <>Sent now, this joins batch <b>#{String(nb.id)}</b>, which closes in <b className="mono">{mmss(nb.left)}</b>. Until then it can be cancelled.</> : "Reading the batch schedule…"}</div>;
+function useWallet() {
+  const [account, setAccount] = useState<Address>();
+  const [z, setZ] = useState<Zama>();
+  const connect = useCallback(async () => { const a = await connectWallet(); setAccount(a); setZ(makeZama(a)); }, []);
+  const disconnect = useCallback(async () => {
+    try { await window.ethereum?.request({ method: "wallet_revokePermissions", params: [{ eth_accounts: {} }] } as any); } catch {}
+    try { z?.sdk.dispose(); } catch {}
+    setAccount(undefined); setZ(undefined);
+  }, [z]);
+  useEffect(() => {
+    const eth = window.ethereum; if (!eth) return;
+    const h = (accs: unknown) => { const a = (accs as Address[])[0]; setAccount(a); setZ(a ? makeZama(a) : undefined); };
+    eth.on?.("accountsChanged", h); return () => eth.removeListener?.("accountsChanged", h);
+  }, []);
+  return { account, z, connect, disconnect };
 }
-function BatchClock() {
-  const nb = useNextBatch();
-  return <div className="clock" title="Read from the deposit batcher: batchCreatedAt + batchMinBatchAge">
-    {nb ? <>Next deposit batch <a href={batchUrl} target="_blank" rel="noreferrer"><b>#{String(nb.id)}</b></a> closes in <b className="mono">{mmss(nb.left)}</b></> : "Reading the batch schedule…"}</div>;
-}
-const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0].slice(0, 220);
 
+/* ---------- app shell ---------- */
+type Page = "account" | "watcher" | "replay";
+const pageFromHash = (): Page => { const h = location.hash.slice(1); return h === "watcher" || h === "replay" ? h : "account"; };
 export default function App() {
-  const [mode, setMode] = useState<"live" | "demo">(() => (new URLSearchParams(location.search).get("mode") === "live" ? "live" : "demo"));
+  const [page, setPage] = useState<Page>(pageFromHash);
+  useEffect(() => { const h = () => setPage(pageFromHash()); addEventListener("hashchange", h); return () => removeEventListener("hashchange", h); }, []);
+  const go = (p: Page) => { location.hash = p; setPage(p); };
+  const w = useWallet();
+  const [log, setLog] = useState<Step[]>(loadLog);
+  const push = useCallback((s: Step) => setLog((l) => { if (s.tx && l.some((x) => x.tx === s.tx && x.kind === s.kind)) return l; const n = [...l, s]; saveLog(n); return n; }), []);
+  const [showLog, setShowLog] = useState(false);
+  const [err, setErr] = useState("");
+  const nb = useNextBatch();
   return (
     <div className="app">
-      <header>
-        <div><b>{PARTNER}</b><span className="mut"> · Confidential yield · client <b>{CLIENT}</b></span></div>
-        <div className="seg" role="tablist" aria-label="Mode">
-          <button role="tab" aria-selected={mode === "demo"} onClick={() => setMode("demo")}>Demo (replay)</button>
-          <button role="tab" aria-selected={mode === "live"} onClick={() => setMode("live")}>Live (MetaMask)</button>
+      <header className="top">
+        <div className="brand"><b>{PARTNER}</b><span className="mut"> · confidential yield</span></div>
+        <nav className="pages">
+          <button aria-pressed={page === "account"} onClick={() => go("account")}>{CLIENT}</button>
+          <button aria-pressed={page === "watcher"} onClick={() => go("watcher")}>Watcher</button>
+          <button aria-pressed={page === "replay"} onClick={() => go("replay")}>Replay</button>
+        </nav>
+        <div className="acct">
+          {w.account ? <><a className="mono" href={addrUrl(w.account)} target="_blank" rel="noreferrer">{short(w.account)}</a><button className="ghost" onClick={() => w.disconnect()}>Disconnect</button></>
+            : page !== "replay" && <button className="pri" onClick={() => w.connect().catch((e) => setErr(errMsg(e)))}>Connect wallet</button>}
         </div>
       </header>
-      <BatchClock />
-      {mode === "live" ? <Live /> : <Demo />}
-      <footer className="mut">Sepolia testnet · vault {VAULT.id} · Zama SDK 3.9.2 · fictional partner and client</footer>
+      <div className="next"><span className="pulse" /> Next deposit batch {nb ? <><a href={batchUrl} target="_blank" rel="noreferrer">#{String(nb.id)}</a> closes in <b className="mono">{clock(nb.left)}</b></> : "…"}</div>
+      {err && <p className="err" onClick={() => setErr("")} title="Click to dismiss">{err}</p>}
+      {page === "account" && <AccountPage w={w} push={push} setErr={setErr} />}
+      {page === "watcher" && <WatcherPage w={w} push={push} setErr={setErr} />}
+      {page === "replay" && <Replay />}
+      <div className="logbar"><button className="ghost" onClick={() => setShowLog(!showLog)}>{showLog ? "Hide" : "Show"} activity log ({log.length})</button></div>
+      {showLog && <section className="card">
+        <ol className="log">{log.map((s, i) => <li key={i}><span className="mono mut">{s.time.slice(11, 16)}</span> {s.title}{s.tx && <> · <a href={txUrl(s.tx)} target="_blank" rel="noreferrer">{short(s.tx)}</a></>}</li>)}</ol>
+        <div className="row"><button onClick={() => exportLog(log)} disabled={!log.length}>Export run.json</button>
+          <button className="ghost" onClick={() => { if (confirm("Clear the activity log in this browser?")) { setLog([]); saveLog([]); } }}>Clear</button></div>
+      </section>}
+      <footer className="mut">Sepolia testnet · vault {VAULT.id} · Zama SDK 3.9.2 · {PARTNER}, {CLIENT} and the watchers are fictional</footer>
     </div>
   );
 }
+type W = ReturnType<typeof useWallet>;
+type PageProps = { w: W; push: (s: Step) => void; setErr: (s: string) => void };
+type Run = (label: string, f: () => Promise<void>) => Promise<void>;
 
-/* ---------------- Live mode ---------------- */
-function Live() {
-  const [account, setAccount] = useState<Address>();
-  const [z, setZ] = useState<Zama>();
-  const [log, setLog] = useState<Step[]>(loadLog);
-  const [busy, setBusy] = useState("");
-  const [err, setErr] = useState("");
+/* ---------- balances ---------- */
+function Balances({ owner, decrypt }: { owner: Address; decrypt: (addr: Address) => Promise<string> }) {
   const [usdc, setUsdc] = useState<bigint>();
-  const [clear, setClear] = useState<Record<string, string>>({});
-  const [readBy, setReadBy] = useState<Record<string, string>>({});
+  const [shown, setShown] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState("");
+  useEffect(() => { setShown({}); const t = () => publicClient.readContract({ address: ADDR.usdc, abi: ERC20, functionName: "balanceOf", args: [owner] }).then(setUsdc).catch(() => {}); t(); const i = setInterval(t, 15000); return () => clearInterval(i); }, [owner]);
+  return <div className="balances">
+    <div className="bal"><span className="sym">USDC</span><b className="mono">{usdc === undefined ? "…" : fmt(usdc)}</b><span className="mut small">public</span></div>
+    {SHIELDED.map((s) => <div key={s.addr} className="bal">
+      <span className="sym"><Shield /> {s.sym}</span>
+      <b className="mono">{shown[s.addr] ?? <span className="dots">••••••</span>}</b>
+      {shown[s.addr] !== undefined ? <span className="mut small">decrypted for you · <button className="link" onClick={() => setShown((x) => { const n = { ...x }; delete n[s.addr]; return n; })}>hide</button></span>
+        : <button className="small-btn" disabled={!!busy} onClick={async () => { setBusy(s.addr); try { const v = await decrypt(s.addr); setShown((x) => ({ ...x, [s.addr]: v })); } catch {} finally { setBusy(""); } }}>{busy === s.addr ? "Decrypting…" : "Decrypt"}</button>}
+    </div>)}
+  </div>;
+}
+
+/* ---------- Halcyon's page ---------- */
+function AccountPage({ w, push, setErr }: PageProps) {
+  const { account, z } = w;
+  const [tab, setTab] = useState<"deposit" | "watchers">("deposit");
+  const [busy, setBusy] = useState("");
+  const run: Run = async (label, f) => { setBusy(label); setErr(""); try { await f(); } catch (e) { setErr(`${label}: ${errMsg(e)}`); } finally { setBusy(""); } };
+  const decryptOwn = async (addr: Address) => {
+    try {
+      const t = z!.sdk.createToken(addr);
+      const h = (await t.confidentialBalanceOf(HALCYON)) as EncryptedValue;
+      if (h === ZERO) return "0";
+      const v = fmt(await t.balanceOf(HALCYON));
+      push(noteStep("decrypt-own", `${CLIENT} decrypts its ${addr === ADDR.cshare ? "vault shares" : "cUSDC"}: ${v}`, { handle: h, clear: v, to: addr }));
+      return v;
+    } catch (e) { setErr(`Decrypt: ${errMsg(e)}`); throw e; }
+  };
+  if (!account) return <div className="card center"><p>Connect {CLIENT}'s wallet to deposit and manage watchers.</p><p className="mut small">MetaMask stands in for {PARTNER}'s MPC signer.</p><button className="pri" onClick={() => w.connect().catch((e) => setErr(errMsg(e)))}>Connect wallet</button></div>;
+  if (!same(account, HALCYON)) return <div className="card center"><p>This wallet isn't {CLIENT}'s account ({short(HALCYON)}).</p><p className="mut small">Watchers use the Watcher page.</p></div>;
+  return <>
+    <Balances owner={HALCYON} decrypt={decryptOwn} />
+    <div className="tabs"><button aria-pressed={tab === "deposit"} onClick={() => setTab("deposit")}>Deposit</button><button aria-pressed={tab === "watchers"} onClick={() => setTab("watchers")}>Watchers</button></div>
+    {tab === "deposit" ? <DepositTab z={z!} account={account} push={push} run={run} busy={busy} /> : <WatchersTab z={z!} push={push} run={run} busy={busy} />}
+  </>;
+}
+
+type Tx = { batchId: bigint; joinTx: Hex; joinedAt: number; state: string; quitTx?: Hex; claimTx?: Hex; claimedBy?: string; dispatchedAt?: number };
+function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address; push: (s: Step) => void; run: Run; busy: string }) {
+  const [from, setFrom] = useState<"USDC" | "cUSDC">("USDC");
   const [amount, setAmount] = useState("250000");
-  const [prepared, setPrepared] = useState<PreparedJoin>();
-  const [batch, setBatch] = useState<any>();
-  const [grants, setGrants] = useState<Grant[]>([]);
-  const [grantContract, setGrantContract] = useState<Address>(ADDR.cshare);
-  const [grantDays, setGrantDays] = useState("7");
-  const [book, setBook] = useState<Contact[]>(loadBook);
-  const [to, setTo] = useState<string>(AUDITOR);
-  const [custom, setCustom] = useState("");
-  const [newName, setNewName] = useState("");
-  const [sel, setSel] = useState<number>(-1);
-  const delegates = useMemo(() => {
-    const m = new Map<string, Contact>();
-    for (const c of book) m.set(c.addr.toLowerCase(), c);
-    for (const s of log) if (s.kind === "grant" && s.detail?.startsWith("delegate ")) {
-      const a = s.detail.slice(9, 51) as Address; if (!m.has(a.toLowerCase())) m.set(a.toLowerCase(), { name: "Not in address book", addr: a, role: "custom" });
+  const [txs, setTxs] = useState<Tx[]>();
+  const [prepared, setPrepared] = useState<any>();
+  const nb = useNextBatch();
+  const amt = units(amount);
+
+  const refreshTxs = useCallback(async () => {
+    const [joins, quits, claims] = await Promise.all([
+      scanLogs({ address: ADDR.depositBatcher, event: EV.Joined, args: { account: HALCYON } }, 15000n),
+      scanLogs({ address: ADDR.depositBatcher, event: EV.Quit, args: { account: HALCYON } }, 15000n),
+      scanLogs({ address: ADDR.depositBatcher, event: EV.Claimed, args: { account: HALCYON } }, 15000n),
+    ]);
+    const list: Tx[] = [];
+    for (const j of joins.slice(-6).reverse()) {
+      const id = j.args.batchId as bigint;
+      const [st, d] = await Promise.all([
+        publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER, functionName: "batchState", args: [id] }),
+        publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER, functionName: "batchDispatchedAt", args: [id] }),
+      ]);
+      const q = quits.find((x: any) => x.args.batchId === id), c = claims.find((x: any) => x.args.batchId === id);
+      let claimedBy: string | undefined;
+      if (c) { const tx = await publicClient.getTransaction({ hash: c.transactionHash }); claimedBy = same(tx.from, HALCYON) ? "you" : "Zama's operator"; }
+      list.push({ batchId: id, joinTx: j.transactionHash, joinedAt: await blockTime(j.blockNumber), state: q ? "canceled" : STATES[st], quitTx: q?.transactionHash, claimTx: c?.transactionHash, claimedBy, dispatchedAt: Number(d) || undefined });
     }
-    return [...m.values()];
-  }, [book, log]);
-  const target = (to === "__custom" ? custom : to) as Address;
-  const inBook = book.some((c) => c.addr.toLowerCase() === target.toLowerCase());
-  const isAuditor = !!account && delegates.some((c) => c.addr.toLowerCase() === account.toLowerCase()) && account.toLowerCase() !== HALCYON.toLowerCase();
-  const isClient = account?.toLowerCase() === HALCYON.toLowerCase();
-  const amt = BigInt(Math.max(0, Math.floor(Number(amount) || 0))) * 10n ** BigInt(DECIMALS);
-
-  const push = (s: Step) => setLog((l) => { const n = [...l, s]; saveLog(n); setSel(n.length - 1); return n; });
-  // The latest batch Halcyon joined: from the chain (Joined events), so it is right even if the log missed it.
-  const [chainJoin, setChainJoin] = useState<{ batchId: string; tx: Hex }>();
-  const logJoin = [...log].reverse().find((s) => s.kind === "join" && s.batchId);
-  const latestId = [chainJoin?.batchId, logJoin?.batchId].filter(Boolean).map((x) => BigInt(x!)).sort((a, b) => (a > b ? -1 : 1))[0];
-  const lastJoin = latestId !== undefined ? { batchId: latestId.toString() } : undefined;
-  const batchRef = lastJoin ? { chainId: CHAIN_ID, batcher: ADDR.depositBatcher as Address, batchId: BigInt(lastJoin.batchId) } : undefined;
-
-  async function run(label: string, f: () => Promise<void>) {
-    setBusy(label); setErr("");
-    try { await f(); } catch (e) { setErr(`${label}: ${errMsg(e)}`); } finally { setBusy(""); }
-  }
-  async function connect() {
-    await run("Connect", async () => { const a = await connectWallet(); setAccount(a); setZ(makeZama(a)); });
-  }
-  const disconnect = () => run("Disconnect", async () => {
-    try { await window.ethereum?.request({ method: "wallet_revokePermissions", params: [{ eth_accounts: {} }] } as any); } catch {}
-    try { z?.sdk.dispose(); } catch {}
-    setAccount(undefined); setZ(undefined); setClear({}); setPrepared(undefined); setBatch(undefined);
-  });
-  useEffect(() => {
-    const eth = window.ethereum; if (!eth) return;
-    const h = (accs: unknown) => { const a = (accs as Address[])[0]; setAccount(a); setZ(a ? makeZama(a) : undefined); setClear({}); setReadBy({}); };
-    eth.on?.("accountsChanged", h); return () => eth.removeListener?.("accountsChanged", h);
+    setTxs(list);
   }, []);
+  useEffect(() => { refreshTxs().catch(() => setTxs([])); const i = setInterval(() => refreshTxs().catch(() => {}), 15000); return () => clearInterval(i); }, [refreshTxs]);
 
-  async function refresh() {
-    setUsdc(await publicClient.readContract({ address: ADDR.usdc, abi: MOCK_ABI, functionName: "balanceOf", args: [HALCYON] }));
-    setGrants(await readGrants(delegates));
-  }
-  useEffect(() => { refresh().catch(() => {}); }, [account, delegates.length]);
-
-  // Batch tracker: read Halcyon's joins and the batch state straight from the batcher every 15 s.
-  useEffect(() => {
-    let stop = false;
-    const tick = async () => {
-      try {
-        const head = await publicClient.getBlockNumber();
-        const joins = await publicClient.getLogs({ address: ADDR.depositBatcher, event: BATCHER_ABI[0], args: { account: HALCYON }, fromBlock: head > 5000n ? head - 5000n : 0n, toBlock: head });
-        const last = joins[joins.length - 1];
-        if (last && !stop) {
-          const id = last.args.batchId!.toString();
-          setChainJoin({ batchId: id, tx: last.transactionHash });
-          if (!loadLog().some((s) => s.kind === "join" && s.batchId === id))
-            push(await txStep("join", `Join deposit batch #${id} with an encrypted amount`, last.transactionHash, { batchId: id, handle: last.args.amount }));
-        }
-        const id = last ? last.args.batchId! : latestId;
-        if (id === undefined) return;
-        const [st, created, minAge, dispatchedAt] = await Promise.all([
-          publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER_ABI, functionName: "batchState", args: [id] }),
-          publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER_ABI, functionName: "batchCreatedAt", args: [id] }),
-          publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER_ABI, functionName: "batchMinBatchAge", args: [id] }),
-          publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER_ABI, functionName: "batchDispatchedAt", args: [id] }),
-        ]);
-        const state = (["pending", "dispatched", "finalized", "canceled"] as const)[st];
-        let b: any = { state, dispatchableAt: created + minAge, dispatchedAt, batchId: id };
-        if (z) { try { const r = await z.vaults.readBatch({ chainId: CHAIN_ID, batcher: ADDR.depositBatcher, batchId: id }, HALCYON); b = { ...r, ...b, actions: r.actions, exchangeRate: (r as any).exchangeRate }; } catch {} }
-        if (stop) return; setBatch(b);
-        const order = ["pending", "dispatched", "finalized"];
-        for (const s of ["dispatched", "finalized"] as const)
-          if (order.indexOf(state) >= order.indexOf(s) && !loadLog().some((x) => x.kind === s && x.batchId === id.toString()))
-            push(noteStep(s, `Batch #${id} ${s}`, { batchId: id.toString(),
-              detail: s === "dispatched" && dispatchedAt ? `dispatched at ${new Date(Number(dispatchedAt) * 1000).toISOString()}` : b.exchangeRate ? `exchange rate ${b.exchangeRate.rate} / 10^${b.exchangeRate.decimals}` : "read from batchState" }));
-      } catch {}
-    };
-    tick(); const iv = setInterval(tick, 15000); return () => { stop = true; clearInterval(iv); };
-  }, [z]);
-
-  const mint = () => run("Mint", async () => {
-    const tx = await z!.walletClient.writeContract({ address: ADDR.usdc, abi: MOCK_ABI, functionName: "mint", args: [HALCYON, amt], chain: undefined, account: account! });
-    push(await txStep("mint", `Mint ${fmt(amt)} mock USDC (testnet only)`, tx)); await refresh();
+  const send = async (c: { to: Address; data: Hex }) => z.walletClient.sendTransaction({ to: c.to, data: c.data, value: 0n, account, chain: undefined });
+  const mint = () => run("Get test USDC", async () => {
+    const tx = await z.walletClient.writeContract({ address: ADDR.usdc, abi: ERC20, functionName: "mint", args: [HALCYON, amt], chain: undefined, account });
+    push(await txStep("mint", `Mint ${fmt(amt)} mock USDC (testnet only)`, tx));
   });
   const shield = () => run("Shield", async () => {
-    const t = z!.sdk.createWrappedToken(ADDR.cusdc);
-    const a = await t.approveUnderlying(amt);
-    push(await txStep("approve", `Approve the cUSDC wrapper for ${fmt(amt)} USDC`, a.txHash));
-    const w = await t.wrap(amt);
-    push(await txStep("shield", `Shield ${fmt(amt)} USDC into cUSDC`, w.txHash)); await refresh();
+    const t = z.sdk.createWrappedToken(ADDR.cusdc);
+    const a = await t.approveUnderlying(amt); push(await txStep("approve", `Approve the cUSDC wrapper for ${fmt(amt)} USDC`, a.txHash));
+    const r = await t.wrap(amt); push(await txStep("shield", `Shield ${fmt(amt)} USDC into cUSDC`, r.txHash));
   });
-  const prepare = () => run("Prepare", async () => { setPrepared(await z!.vaults.prepareDeposit(VAULT, { account: account!, amount: amt })); });
-  const send = () => run("Sign and send", async () => {
-    for (const c of prepared!.calls) {
-      const tx = await z!.walletClient.sendTransaction({ to: c.to, data: c.data, value: 0n, account: account!, chain: undefined });
+  const prepare = () => run("Prepare deposit", async () => setPrepared(await z.vaults.prepareDeposit(VAULT, { account, amount: amt })));
+  const deposit = () => run("Deposit", async () => {
+    for (const c of prepared.calls) {
+      const tx = await send(c);
       const r = await publicClient.waitForTransactionReceipt({ hash: tx });
       let batchId: string | undefined, handle: string | undefined;
-      for (const l of r.logs) {
-        if (l.address.toLowerCase() !== ADDR.depositBatcher.toLowerCase()) continue;
-        try { const d = decodeEventLog({ abi: BATCHER_ABI, data: l.data, topics: l.topics }); batchId = d.args.batchId.toString(); handle = d.args.amount; } catch {}
-      }
-      push(await txStep(c.kind === "join" ? "join" : "approve", c.kind === "join" ? `Join deposit batch ${batchId ?? ""} with an encrypted amount` : "Operator approval for the router", tx, { batchId, handle }));
+      for (const l of r.logs) { if (!same(l.address, ADDR.depositBatcher)) continue; try { const d = decodeEventLog({ abi: BATCHER, data: l.data, topics: l.topics }); if (d.eventName === "Joined") { batchId = String(d.args.batchId); handle = d.args.amount; } } catch {} }
+      push(await txStep(c.kind === "join" ? "join" : "approve", c.kind === "join" ? `Deposit into batch #${batchId} (amount encrypted)` : "Operator approval", tx, { batchId, handle }));
     }
-    setPrepared(undefined);
+    setPrepared(undefined); await refreshTxs();
   });
-  const cancel = () => run("Cancel", async () => {
-    const c = z!.vaults.prepareQuit(batchRef!);
-    const tx = await z!.walletClient.sendTransaction({ to: c.to, data: c.data, value: 0n, account: account!, chain: undefined });
-    push(await txStep("quit", `Cancel: leave batch ${batchRef!.batchId}`, tx, { batchId: batchRef!.batchId.toString() }));
+  const cancel = (t: Tx) => run("Cancel", async () => {
+    const tx = await send(z.vaults.prepareQuit({ chainId: CHAIN_ID, batcher: ADDR.depositBatcher, batchId: t.batchId }));
+    push(await txStep("quit", `Cancel deposit in batch #${t.batchId}`, tx, { batchId: String(t.batchId) })); await refreshTxs();
   });
-  const claim = () => run("Claim", async () => {
-    const c = z!.vaults.prepareClaim(batchRef!, HALCYON);
-    const tx = await z!.walletClient.sendTransaction({ to: c.to, data: c.data, value: 0n, account: account!, chain: undefined });
-    push(await txStep("claim", `Claim vault shares from batch ${batchRef!.batchId}`, tx, { batchId: batchRef!.batchId.toString() }));
-  });
-  const decryptOwn = (addr: Address, label: string) => run("Decrypt", async () => {
-    const t = z!.sdk.createToken(addr);
-    const handle = (await t.confidentialBalanceOf(HALCYON)) as EncryptedValue;
-    if (handle === ZERO) { setClear((c) => ({ ...c, [addr]: "0" })); setReadBy((r) => ({ ...r, [addr]: "client" })); return; } // no encrypted value yet: it is simply 0
-    const v = await t.balanceOf(HALCYON);
-    setClear((c) => ({ ...c, [addr]: fmt(v) })); setReadBy((r) => ({ ...r, [addr]: "client" }));
-    push(noteStep("decrypt-own", `${CLIENT} decrypts its ${label}: ${fmt(v)}`, { handle, clear: fmt(v), to: addr }));
-  });
-  const grant = () => run("Grant", async () => {
-    if (!isAddr(target)) throw new Error("Enter a valid address (0x + 40 hex characters)");
-    const days = Number(grantDays);
-    if (!(days * 24 >= 1)) throw new Error("Access must last at least 1 hour (Zama's minimum)");
-    if (!inBook && !confirm(`${short(target)} is not in Velmora's address book. In production this needs a second approver. Continue?`)) return;
-    const exp = new Date(Date.now() + days * 86400000 + 5 * 60000);
-    const r = await z!.sdk.delegations.delegateDecryption({ contractAddress: grantContract, delegateAddress: target, expirationDate: exp });
-    const label = ACCESS_CONTRACTS.find((c) => c.addr === grantContract)!.label;
-    const who = book.find((c) => c.addr.toLowerCase() === target.toLowerCase())?.name ?? short(target);
-    push(await txStep("grant", `Grant ${who} read access to ${label} for ${days >= 1 ? days + " days" : Math.round(days * 24) + " h"} (until ${exp.toISOString().slice(0, 16).replace("T", " ")} UTC)`, r.txHash, { to: grantContract, detail: `delegate ${target}` }));
-    await refresh();
-  });
-  const revoke = (g: Grant) => run("Revoke", async () => {
-    const r = await z!.sdk.delegations.revokeDelegation({ contractAddress: g.contract, delegateAddress: g.delegate });
-    push(await txStep("revoke", `Revoke ${g.name}'s access to ${g.label}`, r.txHash, { to: g.contract, detail: `delegate ${g.delegate}` }));
-    await refresh();
-  });
-  const addContact = () => {
-    if (!isAddr(custom) || !newName.trim()) { setErr("Address book: enter a name and a valid address"); return; }
-    const b = [...book.filter((c) => c.addr.toLowerCase() !== custom.toLowerCase()), { name: newName.trim(), addr: custom as Address, role: "pre-approved" }];
-    setBook(b); saveBook(b); setTo(custom); setNewName("");
-  };
-  const auditorRead = (contract: Address, label: string) => run("Auditor decrypt", async () => {
-    const t = z!.sdk.createToken(contract);
-    const st = await z!.sdk.delegations.getStatus({ contractAddress: contract, delegatorAddress: HALCYON, delegateAddress: account! });
-    if (!st.isActive) {
-      push(noteStep("auditor-denied", `No permission: ${short(account)} has no active grant from ${CLIENT} for the ${label}`, { to: contract, from: account, detail: st.expiryTimestamp ? `grant ended ${new Date(Number(st.expiryTimestamp) * 1000).toISOString()}` : "never granted, or revoked" }));
-      return;
-    }
-    const handle = (await t.confidentialBalanceOf(HALCYON)) as EncryptedValue;
-    if (handle === ZERO) { setClear((c) => ({ ...c, [contract]: "0" })); setReadBy((r) => ({ ...r, [contract]: "auditor" })); push(noteStep("auditor-decrypt", `Auditor ${short(account)} reads ${CLIENT}'s ${label}: 0`, { clear: "0", to: contract, from: account })); return; }
-    try {
-      const v = await t.decryptBalanceAs({ delegatorAddress: HALCYON });
-      setClear((c) => ({ ...c, [contract]: fmt(v) })); setReadBy((r) => ({ ...r, [contract]: "auditor" }));
-      push(noteStep("auditor-decrypt", `Auditor decrypts ${CLIENT}'s ${label}: ${fmt(v)}`, { clear: fmt(v), to: contract, from: AUDITOR }));
-    } catch (e) {
-      push(noteStep("auditor-denied", `Auditor is refused ${CLIENT}'s ${label}: ${errMsg(e).slice(0, 90)}`, { to: contract, from: AUDITOR }));
-    }
+  const claim = (t: Tx) => run("Claim", async () => {
+    const tx = await send(z.vaults.prepareClaim({ chainId: CHAIN_ID, batcher: ADDR.depositBatcher, batchId: t.batchId }, HALCYON));
+    push(await txStep("claim", `Claim vault shares from batch #${t.batchId}`, tx, { batchId: String(t.batchId) })); await refreshTxs();
   });
 
-  const claimed = !!lastJoin && log.some((s) => s.kind === "claim" && s.batchId === lastJoin.batchId);
-  const now = Math.floor(Date.now() / 1000);
-  const due = batch?.dispatchableAt ? Number(batch.dispatchableAt) - now : undefined;
-  const shown = sel >= 0 ? log[sel] : log[log.length - 1];
-
-  return (
-    <main className="grid">
-      <section className="col">
-        <div className="card">
-          <h2>Signer</h2>
-          {!account ? <button className="primary" onClick={connect} disabled={!!busy}>Connect MetaMask</button> : (
-            <p>Connected <a href={addrUrl(account)} target="_blank">{short(account)}</a> <button className="chip" onClick={disconnect} disabled={!!busy}>Disconnect</button> ·{" "}
-              {isClient ? `${CLIENT}'s account` : isAuditor ? "the auditor" : <span className="warn">not a demo account</span>}
-              <br /><span className="mut">MetaMask stands in for {PARTNER}'s MPC signer. Any signer that signs transactions and EIP-712 messages fits.</span></p>
-          )}
+  return <>
+    <section className="card swap">
+      <div className="swaprow">
+        <label className="amount"><span className="mut small">Amount</span>
+          <input inputMode="numeric" value={amount} onChange={(e) => { setAmount(e.target.value.replace(/[^0-9]/g, "")); setPrepared(undefined); }} /></label>
+        <div className="tokens">
+          <button aria-pressed={from === "USDC"} onClick={() => { setFrom("USDC"); setPrepared(undefined); }}>USDC</button>
+          <button aria-pressed={from === "cUSDC"} onClick={() => { setFrom("cUSDC"); setPrepared(undefined); }}><Shield size={12} /> cUSDC</button>
         </div>
-
-        <div className="card">
-          <h2>Holdings · {CLIENT} <a className="mut" href={addrUrl(HALCYON)} target="_blank">{short(HALCYON)}</a></h2>
-          <Row k="USDC" v={usdc === undefined ? "…" : fmt(usdc)} tag="Public" />
-          <Row k="cUSDC" v={clear[ADDR.cusdc] ?? HIDDEN} tag={readBy[ADDR.cusdc] === "auditor" ? "Read by the auditor (granted)" : `Encrypted · only ${CLIENT}`}
-            act={isClient && <button onClick={() => decryptOwn(ADDR.cusdc, "cUSDC balance")} disabled={!!busy}>Decrypt</button>} />
-          <Row k="Vault position (cShare)" v={clear[ADDR.cshare] ?? HIDDEN} tag={readBy[ADDR.cshare] === "auditor" ? "Read by the auditor (granted)" : `Encrypted · only ${CLIENT}`}
-            act={isClient && <button onClick={() => decryptOwn(ADDR.cshare, "vault position")} disabled={!!busy}>Decrypt</button>} />
-        </div>
-
-        {isClient && <div className="card">
-          <h2>Allocate to confidential yield</h2>
-          <label className="amt">Amount <input inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9]/g, ""))} /> USDC</label>
-          <ol className="steps">
-            <li><button onClick={mint} disabled={!!busy}>1 · Mint mock USDC</button> <span className="mut">testnet only</span></li>
-            <li><button onClick={shield} disabled={!!busy}>2 · Shield into cUSDC</button> <span className="mut">approve + wrap · amount public</span></li>
-            <li><button onClick={prepare} disabled={!!busy}>3 · Prepare the deposit</button> <span className="mut">unsigned calls from the SDK</span></li>
-          </ol>
-          {prepared && <div className="prep">
-            <b>Prepared transactions</b> <span className="mut">(what {PARTNER}'s policy must allow)</span>
-            {prepared.calls.map((c, i) => <div key={i} className="call"><code>{c.kind}</code> → <a href={addrUrl(c.to)} target="_blank">{short(c.to)}</a> {c.to.toLowerCase() === ADDR.cusdc.toLowerCase() ? "cUSDC.confidentialTransferAndCall" : ""} · amount <b>encrypted</b> · {c.data.length / 2 - 1} bytes</div>)}
-            <NextBatchNote />
-            <div className="approved">Approved by ops@velmora · 2 of 2 <span className="mut">(stand-in for the policy engine)</span></div>
-            <button className="primary" onClick={send} disabled={!!busy}>4 · Sign and send</button>
+      </div>
+      {from === "USDC" ? <>
+        <p className="hint">USDC → <Shield size={12} /> cUSDC. Instant, any time. The shielded amount is public.</p>
+        <div className="row"><button className="pri big" onClick={shield} disabled={!!busy}>{busy === "Shield" ? "Confirm in your wallet…" : `Shield ${fmt(amt)} USDC`}</button>
+          <button className="ghost" onClick={mint} disabled={!!busy}>Get test USDC</button></div>
+      </> : <>
+        <p className="hint"><Shield size={12} /> cUSDC → vault. Joins batch {nb ? <b>#{String(nb.id)}</b> : "…"}, closing in <b className="mono">{nb ? clock(nb.left) : "…"}</b>. The amount is encrypted in your browser.</p>
+        {!prepared ? <button className="pri big" onClick={prepare} disabled={!!busy}>{busy === "Prepare deposit" ? "Preparing…" : `Deposit ${fmt(amt)} cUSDC`}</button>
+          : <div className="prep">
+            <details><summary className="small">Transaction for {PARTNER}'s approval ({prepared.calls.length} call)</summary>
+              {prepared.calls.map((c: any, i: number) => <div key={i} className="small mono">{c.kind} → {short(c.to)} · amount encrypted</div>)}
+              <div className="small mut">Approved by ops@velmora · 2 of 2 (stand-in for the policy engine)</div></details>
+            <div className="row"><button className="pri big" onClick={deposit} disabled={!!busy}>{busy === "Deposit" ? "Confirm in your wallet…" : "Sign and deposit"}</button><button className="ghost" onClick={() => setPrepared(undefined)}>Back</button></div>
           </div>}
-        </div>}
-
-        {batchRef && <div className="card">
-          <h2>Batch <a href={batchUrl} target="_blank" rel="noreferrer">#{lastJoin!.batchId}</a> <span className="mut">deposit batcher {short(ADDR.depositBatcher)}</span></h2>
-          <p>State: <b>{batch?.state ?? "reading…"}</b>{batch?.state === "pending" && due !== undefined && <> · cut-off {due > 0 ? `in ${Math.ceil(due / 60)} min` : "reached, waiting for the operator"}</>}</p>
-          {batch?.state === "finalized" && <p className="mut">Settled: the batch total is in the vault. Claim to receive {CLIENT}'s vault shares (anyone may send the claim; on Sepolia Zama's operator sometimes does it for you).</p>}
-          <div className="row-btns">
-            {isClient && (batch?.actions ? batch.actions.includes("quit") : batch?.state === "pending") && <button onClick={cancel} disabled={!!busy}>Cancel (quit)</button>}
-            {isClient && !claimed && (batch?.actions ? batch.actions.includes("claim") : batch?.state === "finalized") && <button onClick={claim} disabled={!!busy}>Claim shares</button>}
-            {claimed && <span className="mut">Shares claimed into {CLIENT}'s account (cShare). Decrypt the vault position above to see how many.</span>}
-            {!claimed && batch?.state === "finalized" && batch?.actions && !batch.actions.includes("claim") && <span className="mut">Shares delivered (claim is permissionless; Zama's operator sent it).</span>}
-            {batch?.state === "dispatched" && <span className="mut">Closed{batch.dispatchedAt ? ` at ${new Date(Number(batch.dispatchedAt) * 1000).toISOString().slice(11, 16)} UTC` : ""}; waiting for Zama to decrypt the total and settle (usually a few minutes).</span>}
-          </div>
-        </div>}
-
-        <div className="card">
-          <h2>Read access <span className="mut">who may decrypt {CLIENT}'s values, and until when</span></h2>
-          {isClient && <div className="grantform">
-            <label>To <select value={to} onChange={(e) => setTo(e.target.value)}>
-              {book.map((c) => <option key={c.addr} value={c.addr}>{c.name} · {short(c.addr)}</option>)}
-              <option value="__custom">Other address…</option></select></label>
-            {to === "__custom" && <>
-              <input className="addr" placeholder="0x…" value={custom} onChange={(e) => setCustom(e.target.value.trim())} />
-              <input placeholder="Name (to add to the book)" value={newName} onChange={(e) => setNewName(e.target.value)} />
-              <button onClick={addContact} disabled={!isAddr(custom) || !newName.trim()}>Add to address book</button>
-              {isAddr(custom) && !inBook && <span className="warn">Not in the address book: needs a second approver in production</span>}
-            </>}
-            <label>Read <select value={grantContract} onChange={(e) => setGrantContract(e.target.value as Address)}>{ACCESS_CONTRACTS.map((c) => <option key={c.addr} value={c.addr}>{c.label}</option>)}</select></label>
-            <label>For <input className="days" inputMode="decimal" value={grantDays} onChange={(e) => setGrantDays(e.target.value.replace(/[^0-9.]/g, ""))} /> days</label>
-            <span className="chips">{PRESETS.map((p) => <button key={p.label} className="chip" onClick={() => setGrantDays(String(+p.days.toFixed(4)))}>{p.label}</button>)}</span>
-            <button className="primary" onClick={grant} disabled={!!busy}>Grant access</button>
-          </div>}
-          <p className="mut">Active grants, read from Zama's ACL contract on every load:</p>
-          {grants.filter((g) => g.expiry > BigInt(now)).length === 0 ? <p className="mut">None.</p> :
-            grants.filter((g) => g.expiry > BigInt(now)).map((g) => <div key={g.contract + g.delegate} className="grant">
-              <span><b>{g.name}</b> {short(g.delegate)} · {g.label} · until {new Date(Number(g.expiry) * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC</span>
-              {isClient && <button onClick={() => revoke(g)} disabled={!!busy}>Revoke</button>}
-            </div>)}
-          {isAuditor && <div className="row-btns">{ACCESS_CONTRACTS.map((c) => <button key={c.addr} onClick={() => auditorRead(c.addr, c.label)} disabled={!!busy}>As {short(account)}: read {CLIENT}'s {c.label}</button>)}</div>}
+      </>}
+    </section>
+    <section className="card">
+      <h3>Your deposits</h3>
+      {!txs ? <p className="mut small">Reading the batcher…</p> : txs.length === 0 ? <p className="mut small">No deposits yet.</p> : txs.map((t) => <div key={String(t.batchId)} className={`tx ${t.state}`}>
+        <div className="txmain">
+          <span className={`status ${t.state}`}>{t.state === "settled" ? <span className="ching">✓</span> : t.state === "canceled" ? "×" : <span className="pulse" />}</span>
+          <div><b>Batch <a href={batchUrl} target="_blank" rel="noreferrer">#{String(t.batchId)}</a></b> <span className="mut small">· <Shield size={11} /> amount encrypted</span>
+            <div className="mut small">Deposited {when(t.joinedAt)} · <a href={txUrl(t.joinTx)} target="_blank" rel="noreferrer">tx ↗</a>
+              {t.state === "pending" && nb && nb.id === t.batchId && <> · closes in <span className="mono">{clock(nb.left)}</span></>}
+              {t.state === "closed" && <> · batch closed{t.dispatchedAt ? ` ${when(t.dispatchedAt)}` : ""}, settling…</>}
+              {t.state === "settled" && (t.claimTx ? <> · shares received ({t.claimedBy === "you" ? "you claimed" : "delivered by Zama's operator"}) <a href={txUrl(t.claimTx)} target="_blank" rel="noreferrer">↗</a></> : <> · settled, shares on the way</>)}
+              {t.state === "canceled" && t.quitTx && <> · cancelled <a href={txUrl(t.quitTx)} target="_blank" rel="noreferrer">↗</a></>}</div></div>
         </div>
-        {busy && <p className="busy">{busy}… confirm in MetaMask if asked.</p>}
-        {err && <p className="err">{err}</p>}
-      </section>
-      <Side log={log} shown={shown} onSel={setSel} sel={sel} extra={<>
-        <button onClick={() => exportLog(log)} disabled={!log.length}>Export run.json</button>
-        <button onClick={() => { if (confirm("Clear the local run log?")) { setLog([]); saveLog([]); } }}>Clear log</button></>} />
-    </main>
-  );
+        <div className="txact">
+          {t.state === "pending" && <button onClick={() => cancel(t)} disabled={!!busy}>Cancel</button>}
+          {t.state === "settled" && !t.claimTx && <button onClick={() => claim(t)} disabled={!!busy}>Claim now</button>}
+        </div>
+      </div>)}
+    </section>
+  </>;
 }
 
-async function readGrants(people: Contact[]): Promise<Grant[]> {
-  const out: Grant[] = [];
-  for (const p of people) for (const c of ACCESS_CONTRACTS) {
-    const call = getDelegationExpiryContract(zamaSepolia.aclContractAddress as Address, HALCYON, p.addr, c.addr);
-    const expiry = (await publicClient.readContract(call as any)) as bigint;
-    if (expiry > 0n) out.push({ contract: c.addr, label: c.label, delegate: p.addr, name: p.name, expiry });
+/* Grants: when (ACL events) + until (ACL expiry read). */
+type GrantRow = { delegate: Address; contract: Address; grantedAt?: number; expiry: bigint; tx?: Hex };
+const EXPIRY_ABI = parseAbi(["function getUserDecryptionDelegationExpirationDate(address,address,address) view returns (uint64)"]);
+async function readGrants(delegator: Address): Promise<GrantRow[]> {
+  const logs = await scanLogs({ address: ACL, topics: [[...ACL_TOPICS], pad(delegator)] }, 30000n);
+  const latest = new Map<string, { log: any; grant: boolean; delegate: Address; contract: Address }>();
+  for (const l of logs) {
+    const g = decodeDelegatedForUserDecryption(l), r = g ? null : decodeRevokedDelegationForUserDecryption(l);
+    const e = g ?? r; if (!e) continue;
+    latest.set(`${e.delegate.toLowerCase()}|${e.contractAddress.toLowerCase()}`, { log: l, grant: !!g, delegate: e.delegate, contract: e.contractAddress });
   }
-  return out;
+  const rows: GrantRow[] = [];
+  const now = BigInt(Math.floor(Date.now() / 1000));
+  for (const v of latest.values()) {
+    if (!v.grant) continue;
+    const exp = await publicClient.readContract({ address: ACL, abi: EXPIRY_ABI, functionName: "getUserDecryptionDelegationExpirationDate", args: [delegator, v.delegate, v.contract] });
+    if (exp > now) rows.push({ delegate: v.delegate, contract: v.contract, grantedAt: await blockTime(BigInt(v.log.blockNumber)), expiry: exp, tx: v.log.transactionHash });
+  }
+  return rows;
 }
+const what = (c: string) => same(c, ADDR.cshare) ? "vault shares" : "cUSDC";
 
-function Row({ k, v, tag, act }: { k: string; v: string; tag: string; act?: React.ReactNode }) {
-  return <div className="hrow"><span>{k}</span><span className="val">{v}</span><span className={tag === "Public" ? "tag pub" : "tag enc"}>{tag}</span><span>{act}</span></div>;
-}
-
-/* ---------------- Side panel: explainer + log (both modes) ---------------- */
-function Side({ log, shown, sel, onSel, extra, verified }: { log: Step[]; shown?: Step; sel: number; onSel: (i: number) => void; extra?: React.ReactNode; verified?: Record<string, boolean> }) {
-  const ex = shown ? EXPLAIN[shown.kind] : undefined;
-  return (
-    <aside className="col">
-      <div className="card explain">
-        <h2>{shown ? shown.title : "What happens at each step"}</h2>
-        {ex ? <dl>
-          <dt>Who sent it</dt><dd>{ex.who}</dd>
-          <dt>What the chain shows</dt><dd>{ex.shows}</dd>
-          <dt>Who can decrypt, by what</dt><dd>{ex.decrypt}</dd>
-          <dt>How and when</dt><dd>{ex.how}</dd>
-        </dl> : <p className="mut">Each step will show who sent it, what is public, who can decrypt and how.</p>}
-        {shown?.tx && <p><a href={txUrl(shown.tx)} target="_blank">View transaction on Etherscan ↗</a>{verified && shown.tx in verified && <span className={verified[shown.tx] ? "ok" : "err"}> {verified[shown.tx] ? "verified on-chain ✓" : "not found"}</span>}</p>}
-        {shown?.handle && <p className="mut">Handle on-chain: <code>{short(shown.handle)}</code></p>}
+const BOOK_KEY = "velmora-book-v1";
+const loadBook = (): Contact[] => { try { const x = JSON.parse(localStorage.getItem(BOOK_KEY) || "null"); return Array.isArray(x) ? x : ADDRESS_BOOK; } catch { return ADDRESS_BOOK; } };
+function WatchersTab({ z, push, run, busy }: { z: Zama; push: (s: Step) => void; run: Run; busy: string }) {
+  const [book, setBook] = useState<Contact[]>(loadBook);
+  const [to, setTo] = useState<string>(book[0]?.addr ?? "__new");
+  const [custom, setCustom] = useState(""); const [name, setName] = useState("");
+  const [scope, setScope] = useState<string>("both");
+  const [days, setDays] = useState("7");
+  const [rows, setRows] = useState<GrantRow[]>();
+  const target = (to === "__new" ? custom : to) as Address;
+  const nameOf = (a: string) => book.find((b) => same(b.addr, a))?.name ?? short(a);
+  const load = useCallback(() => readGrants(HALCYON).then(setRows).catch(() => setRows([])), []);
+  useEffect(() => { load(); }, [load]);
+  const add = () => run("Add watcher", async () => {
+    if (!isAddr(target)) throw new Error("Enter a valid wallet address");
+    const d = Number(days); if (!(d * 24 >= 1)) throw new Error("At least 1 hour (Zama's minimum)");
+    if (to === "__new") { if (!name.trim()) throw new Error("Give the watcher a name"); const b = [...book, { name: name.trim(), addr: target, role: "watcher" }]; setBook(b); try { localStorage.setItem(BOOK_KEY, JSON.stringify(b)); } catch {} }
+    const exp = new Date(Date.now() + d * 86400000 + 5 * 60000);
+    const who = to === "__new" ? name.trim() : nameOf(target);
+    for (const c of scope === "both" ? SHIELDED.map((s) => s.addr) : [scope as Address]) {
+      const r = await z.sdk.delegations.delegateDecryption({ contractAddress: c, delegateAddress: target, expirationDate: exp });
+      push(await txStep("grant", `Add watcher ${who} on ${what(c)} until ${exp.toISOString().slice(0, 16).replace("T", " ")} UTC`, r.txHash, { to: c, detail: `delegate ${target}` }));
+    }
+    await load();
+  });
+  const revoke = (g: GrantRow) => run("Revoke", async () => {
+    const r = await z.sdk.delegations.revokeDelegation({ contractAddress: g.contract, delegateAddress: g.delegate });
+    push(await txStep("revoke", `Revoke ${nameOf(g.delegate)} on ${what(g.contract)}`, r.txHash, { to: g.contract, detail: `delegate ${g.delegate}` }));
+    await load();
+  });
+  return <>
+    <section className="card">
+      <h3>Add a watcher</h3>
+      <div className="form">
+        <label>Who<select value={to} onChange={(e) => setTo(e.target.value)}>{book.map((b) => <option key={b.addr} value={b.addr}>{b.name} · {short(b.addr)}</option>)}<option value="__new">New address…</option></select></label>
+        {to === "__new" && <><label>Wallet<input className="mono" placeholder="0x…" value={custom} onChange={(e) => setCustom(e.target.value.trim())} /></label><label>Name<input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Fund administrator" /></label></>}
+        <label>Can read<select value={scope} onChange={(e) => setScope(e.target.value)}><option value="both">cUSDC and vault shares</option><option value={ADDR.cusdc}>cUSDC only</option><option value={ADDR.cshare}>Vault shares only</option></select></label>
+        <label>For<span className="days"><input inputMode="decimal" value={days} onChange={(e) => setDays(e.target.value.replace(/[^0-9.]/g, ""))} /> days</span></label>
       </div>
-      <div className="card">
-        <h2>Run log <span className="mut">{log.length} steps</span></h2>
-        <ol className="log">{log.map((s, i) => <li key={i} className={i === (sel < 0 ? log.length - 1 : sel) ? "on" : ""} onClick={() => onSel(i)}>
-          <span className="mut">{s.time.slice(11, 16)}</span> {s.title}{s.tx && <> · <a href={txUrl(s.tx)} target="_blank" onClick={(e) => e.stopPropagation()}>{short(s.tx)}</a></>}{s.batchId && <> · <a href={batchUrl} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>batch #{s.batchId}</a></>}</li>)}</ol>
-        <div className="row-btns">{extra}</div>
-      </div>
-    </aside>
-  );
+      <div className="row">{["1", "7", "30", "90"].map((d) => <button key={d} className="ghost" aria-pressed={days === d} onClick={() => setDays(d)}>{d}d</button>)}
+        <button className="pri" onClick={add} disabled={!!busy}>{busy === "Add watcher" ? "Confirm in your wallet…" : "Add watcher"}</button></div>
+    </section>
+    <section className="card">
+      <h3>Active watchers</h3>
+      {!rows ? <p className="mut small">Reading Zama's access contract…</p> : rows.length === 0 ? <p className="mut small">None. Only {CLIENT} can read its balances.</p> :
+        rows.map((g) => <div key={g.delegate + g.contract} className="tx">
+          <div><b>{nameOf(g.delegate)}</b> <span className="mono mut small">{short(g.delegate)}</span> <span className="small">· reads <Shield size={11} /> {what(g.contract)}</span>
+            <div className="mut small">Granted {g.grantedAt ? when(g.grantedAt) : "—"} {g.tx && <a href={txUrl(g.tx)} target="_blank" rel="noreferrer">↗</a>} · ends {when(g.expiry)}</div></div>
+          <div className="txact"><button onClick={() => revoke(g)} disabled={!!busy}>{busy === "Revoke" ? "…" : "Revoke"}</button></div>
+        </div>)}
+    </section>
+  </>;
 }
 
-/* ---------------- Demo mode: replay the recorded run ---------------- */
-function Demo() {
+/* ---------- Watcher page ---------- */
+function WatcherPage({ w, push, setErr }: PageProps) {
+  const { account, z } = w;
+  const [target, setTarget] = useState<string>(HALCYON);
+  const [access, setAccess] = useState<Record<string, { active: boolean; expiry: bigint; grantedAt?: number }>>();
+  const [shown, setShown] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState("");
+  useEffect(() => {
+    setShown({}); setAccess(undefined);
+    if (!account || !isAddr(target)) return;
+    let stop = false;
+    readGrants(target as Address).catch(() => [] as GrantRow[]).then((grants) => {
+      if (stop) return;
+      const a: Record<string, { active: boolean; expiry: bigint; grantedAt?: number }> = {};
+      for (const s of SHIELDED) {
+        const g = grants.find((x) => same(x.delegate, account) && same(x.contract, s.addr));
+        a[s.addr] = g ? { active: true, expiry: g.expiry, grantedAt: g.grantedAt } : { active: false, expiry: 0n };
+      }
+      setAccess(a);
+    });
+    return () => { stop = true; };
+  }, [account, target]);
+  const read = async (addr: Address, label: string) => {
+    setBusy(addr); setErr("");
+    try {
+      const t = z!.sdk.createToken(addr);
+      const h = (await t.confidentialBalanceOf(target as Address)) as EncryptedValue;
+      const v = h === ZERO ? "0" : fmt(await t.decryptBalanceAs({ delegatorAddress: target as Address }));
+      setShown((x) => ({ ...x, [addr]: v }));
+      push(noteStep("auditor-decrypt", `Watcher ${short(account)} decrypts ${short(target)}'s ${label}: ${v}`, { clear: v, to: addr, from: account }));
+    } catch (e) {
+      push(noteStep("auditor-denied", `Watcher ${short(account)} refused ${short(target)}'s ${label}`, { to: addr, from: account, detail: errMsg(e) }));
+      setErr(`Can't decrypt: ${errMsg(e)}`);
+    } finally { setBusy(""); }
+  };
+  if (!account) return <div className="card center"><p>Watchers connect their own wallet, then enter the account they were given access to.</p><button className="pri" onClick={() => w.connect().catch((e) => setErr(errMsg(e)))}>Connect wallet</button></div>;
+  return <>
+    <section className="card">
+      <label className="watchinput"><span className="mut small">Account to view</span>
+        <input className="mono" value={target} onChange={(e) => setTarget(e.target.value.trim())} placeholder="0x…" /></label>
+      {same(target, HALCYON) && <p className="mut small" style={{ margin: "6px 0 0" }}>{CLIENT}</p>}
+    </section>
+    <div className="balances two">
+      {SHIELDED.map((s) => { const a = access?.[s.addr]; return <div key={s.addr} className="bal">
+        <span className="sym"><Shield /> {s.sym}</span>
+        <b className="mono">{shown[s.addr] ?? <span className="dots">••••••</span>}</b>
+        {!a ? <span className="mut small">checking access…</span> : a.active ? <>
+          <span className="small ok">Access since {a.grantedAt ? when(a.grantedAt) : "—"} · ends {when(a.expiry)}</span>
+          {shown[s.addr] === undefined && <button className="small-btn" onClick={() => read(s.addr, s.label)} disabled={!!busy}>{busy === s.addr ? "Decrypting…" : "Decrypt"}</button>}
+        </> : <><span className="small no">No access</span><button className="small-btn ghost" onClick={() => read(s.addr, s.label)} disabled={!!busy}>Try to decrypt</button></>}
+      </div>; })}
+    </div>
+  </>;
+}
+
+/* ---------- Replay (no wallet): our recorded Sepolia run ---------- */
+function Replay() {
   const [steps, setSteps] = useState<Step[]>();
   const [i, setI] = useState(0);
-  const [verified, setVerified] = useState<Record<string, boolean>>({});
-  const [err, setErr] = useState("");
-  useEffect(() => {
-    fetch("./run.json").then((r) => r.json()).then((d) => setSteps(d.steps)).catch(() => setErr("No recorded run yet (public/run.json). Make one in Live mode, then Export run."));
-  }, []);
-  useEffect(() => {
-    const s = steps?.[i]; if (!s?.tx || s.tx in verified) return;
-    publicClient.getTransactionReceipt({ hash: s.tx as Hex }).then((r) => setVerified((v) => ({ ...v, [s.tx!]: r.status === "success" }))).catch(() => setVerified((v) => ({ ...v, [s.tx!]: false })));
-  }, [steps, i]);
+  const [ok, setOk] = useState<Record<string, boolean>>({});
+  useEffect(() => { fetch("./run.json").then((r) => r.json()).then((d) => setSteps(d.steps)).catch(() => setSteps([])); }, []);
+  useEffect(() => { const s = steps?.[i]; if (s?.tx && !(s.tx in ok)) publicClient.getTransactionReceipt({ hash: s.tx as Hex }).then((r) => setOk((x) => ({ ...x, [s.tx!]: r.status === "success" }))).catch(() => setOk((x) => ({ ...x, [s.tx!]: false }))); }, [steps, i]);
   const upto = useMemo(() => steps?.slice(0, i + 1) ?? [], [steps, i]);
-  if (err) return <main className="grid"><section className="col"><div className="card"><p>{err}</p></div></section></main>;
-  if (!steps) return <main className="grid"><section className="col"><div className="card"><p>Loading the recorded run…</p></div></section></main>;
-  const pick = (k: Step["kind"]) => [...upto].reverse().find((s) => s.kind === k);
-  const pos = pick("decrypt-own");
-  return (
-    <main className="grid">
-      <section className="col">
-        <div className="card">
-          <h2>Replay of our Sepolia run</h2>
-          <p className="mut">No wallet needed. Every step below happened on Sepolia; each transaction links to Etherscan and is re-checked on-chain as you step through. Decrypted values are shown as recorded, since decrypting needs {CLIENT}'s key.</p>
-          <div className="row-btns">
-            <button onClick={() => setI(Math.max(0, i - 1))} disabled={i === 0}>← Back</button>
-            <span>Step {i + 1} of {steps.length}</span>
-            <button className="primary" onClick={() => setI(Math.min(steps.length - 1, i + 1))} disabled={i === steps.length - 1}>Next →</button>
-          </div>
-        </div>
-        <div className="card">
-          <h2>Holdings · {CLIENT} <a className="mut" href={addrUrl(HALCYON)} target="_blank">{short(HALCYON)}</a></h2>
-          <Row k="Shielded so far (cUSDC)" v={pick("shield") ? "yes" : "—"} tag="Public" />
-          <Row k="Deposit batch" v={pick("join")?.batchId ?? "—"} tag="Public" />
-          <Row k="Deposit amount" v={pick("join") ? HIDDEN : "—"} tag={`Encrypted · only ${CLIENT}`} />
-          <Row k="Batch state" v={pick("finalized") ? "finalized" : pick("dispatched") ? "dispatched" : pick("join") ? "pending" : "—"} tag="Public" />
-          <Row k="Vault position" v={pos?.clear ?? (pick("claim") || pick("finalized") ? HIDDEN : "—")} tag={pos ? `Decrypted by ${CLIENT} at ${pos.time.slice(11, 16)}` : `Encrypted · only ${CLIENT}`} />
-          <Row k="Auditor access" v={pick("revoke") && upto.lastIndexOf(pick("revoke")!) > upto.lastIndexOf(pick("grant")!) ? "revoked" : pick("grant") ? "granted" : "—"} tag="Public (ACL)" />
-        </div>
-      </section>
-      <Side log={upto} shown={steps[i]} sel={i} onSel={setI} verified={verified} />
-    </main>
-  );
+  if (!steps) return <div className="card center"><p>Loading the recorded run…</p></div>;
+  if (!steps.length) return <div className="card center"><p>No recorded run yet.</p></div>;
+  const s = steps[i];
+  return <>
+    <section className="card">
+      <p className="mut small">Our real Sepolia run, step by step, no wallet needed. Each transaction links to Etherscan and is checked on-chain as you go.</p>
+      <div className="row"><button onClick={() => setI(Math.max(0, i - 1))} disabled={i === 0}>← Back</button><span className="mono">{i + 1} / {steps.length}</span><button className="pri" onClick={() => setI(Math.min(steps.length - 1, i + 1))} disabled={i === steps.length - 1}>Next →</button></div>
+      <h3 style={{ marginTop: 14 }}>{s.title}</h3>
+      <p className="small">{s.time.replace("T", " ").slice(0, 16)} UTC{s.tx && <> · <a href={txUrl(s.tx)} target="_blank" rel="noreferrer">{short(s.tx)} ↗</a> {s.tx in ok && <span className={ok[s.tx] ? "ok" : "no"}>{ok[s.tx] ? "verified on-chain ✓" : "not found"}</span>}</>}</p>
+    </section>
+    <section className="card"><ol className="log">{upto.map((x, k) => <li key={k} className={k === i ? "on" : ""} onClick={() => setI(k)}><span className="mono mut">{x.time.slice(11, 16)}</span> {x.title}</li>)}</ol></section>
+  </>;
 }
