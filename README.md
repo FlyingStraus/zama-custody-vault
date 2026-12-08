@@ -38,6 +38,19 @@ Nothing about the corrected amount is visible on-chain: only that Halcyon joined
 again. The app shows one row per batch, counts only deposits after the last cancel, and asks for
 confirmation when a cancel covers several deposits. All of it is in the Replay tab.
 
+## Use case worth highlighting: end a watcher's access early
+
+Every grant has an end date and closes by itself then. But the client does not have to wait: if
+an audit finishes early, a relationship ends or something looks wrong, Halcyon revokes the watcher
+**before the end date**, in one transaction, and the next decrypt attempt is refused. Revoking is
+per token, so access to one balance can be closed while another stays open.
+
+In our run: the watcher had cUSDC and vault shares until 15 Dec; at 12:00 on 8 Dec Halcyon revoked
+cUSDC only ([`0xae14f25a…`](https://sepolia.etherscan.io/tx/0xae14f25ab930fcdd923690f8f9ae2e21a46731021a8eda65d853a506e36cc8f3)),
+and the watcher could still read the vault shares (50,011) but no longer cUSDC. Earlier, a cUSDC
+grant made for 2 hours was revoked after 15 minutes and the watcher was refused at once
+([`0x8dd73bb9…`](https://sepolia.etherscan.io/tx/0x8dd73bb9e7f54f453636e1ba85ccf108f6c343e2e605ff8ebeaba7bddd031a23)).
+
 ## Policy approval (mocked) and where it is really enforced
 
 Before a deposit is signed, the app sends the prepared, unsigned transaction to **Velmora's policy
