@@ -195,11 +195,9 @@ function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address
   const amt = units(amount);
 
   const refreshTxs = useCallback(async () => {
-    const [joins, quits, claims] = await Promise.all([
-      scanLogs({ address: ADDR.depositBatcher, event: EV.Joined, args: { account: HALCYON } }, 15000n),
-      scanLogs({ address: ADDR.depositBatcher, event: EV.Quit, args: { account: HALCYON } }, 15000n),
-      scanLogs({ address: ADDR.depositBatcher, event: EV.Claimed, args: { account: HALCYON } }, 15000n),
-    ]);
+    const joins = await scanLogs({ address: ADDR.depositBatcher, event: EV.Joined, args: { account: HALCYON } }, 10000n);
+    const quits = await scanLogs({ address: ADDR.depositBatcher, event: EV.Quit, args: { account: HALCYON } }, 10000n);
+    const claims = await scanLogs({ address: ADDR.depositBatcher, event: EV.Claimed, args: { account: HALCYON } }, 10000n);
     const list: Tx[] = [];
     for (const j of joins.slice(-6).reverse()) {
       const id = j.args.batchId as bigint;
@@ -214,7 +212,7 @@ function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address
     }
     setTxs(list);
   }, []);
-  useEffect(() => { refreshTxs().catch(() => setTxs([])); const i = setInterval(() => refreshTxs().catch(() => {}), 15000); return () => clearInterval(i); }, [refreshTxs]);
+  useEffect(() => { refreshTxs().catch(() => setTxs((x) => x ?? [])); const i = setInterval(() => refreshTxs().catch(() => {}), 20000); return () => clearInterval(i); }, [refreshTxs]);
 
   const send = async (c: { to: Address; data: Hex }) => z.walletClient.sendTransaction({ to: c.to, data: c.data, value: 0n, account, chain: undefined });
   const mint = () => run("Get test USDC", async () => {
@@ -230,12 +228,17 @@ function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address
   const deposit = () => run("Deposit", async () => {
     for (const c of prepared.calls) {
       const tx = await send(c);
-      const r = await publicClient.waitForTransactionReceipt({ hash: tx });
-      let batchId: string | undefined, handle: string | undefined;
-      for (const l of r.logs) { if (!same(l.address, ADDR.depositBatcher)) continue; try { const d = decodeEventLog({ abi: BATCHER, data: l.data, topics: l.topics }); if (d.eventName === "Joined") { batchId = String(d.args.batchId); handle = d.args.amount; } } catch {} }
-      push(await txStep(c.kind === "join" ? "join" : "approve", c.kind === "join" ? `Deposit into batch #${batchId} (amount encrypted)` : "Operator approval", tx, { batchId, handle }));
+      setPrepared(undefined);
+      try {
+        const r = await publicClient.waitForTransactionReceipt({ hash: tx, timeout: 180000 });
+        let batchId: string | undefined, handle: string | undefined;
+        for (const l of r.logs) { if (!same(l.address, ADDR.depositBatcher)) continue; try { const d = decodeEventLog({ abi: BATCHER, data: l.data, topics: l.topics }); if (d.eventName === "Joined") { batchId = String(d.args.batchId); handle = d.args.amount; } } catch {} }
+        push(await txStep(c.kind === "join" ? "join" : "approve", c.kind === "join" ? `Deposit into batch #${batchId} (amount encrypted)` : "Operator approval", tx, { batchId, handle }));
+      } catch {
+        push(noteStep(c.kind === "join" ? "join" : "approve", `Deposit sent, confirmation not read yet (RPC busy): ${short(tx)}`, { tx }));
+      }
     }
-    setPrepared(undefined); await refreshTxs();
+    await refreshTxs().catch(() => {});
   });
   const cancel = (t: Tx) => run("Cancel", async () => {
     const tx = await send(z.vaults.prepareQuit({ chainId: CHAIN_ID, batcher: ADDR.depositBatcher, batchId: t.batchId }));

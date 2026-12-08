@@ -6,13 +6,17 @@ import { sepolia as zamaSepolia } from "@zama-fhe/sdk/chains";
 import { createConfig } from "@zama-fhe/sdk/viem";
 import { web } from "@zama-fhe/sdk/web";
 import { createVaultClient } from "@zama-fhe/sdk/vaults";
-import { createPublicClient, createWalletClient, custom, http, type Address, type EIP1193Provider } from "viem";
+import { createPublicClient, createWalletClient, custom, fallback, http, type Address, type EIP1193Provider } from "viem";
 import { sepolia } from "viem/chains";
 import { RPC_URL } from "./config";
 
 declare global { interface Window { ethereum?: EIP1193Provider } }
 
-export const publicClient = createPublicClient({ chain: sepolia, transport: http(RPC_URL) });
+// Several public Sepolia RPCs, tried in order: one rate-limiting us no longer breaks the page.
+export const publicClient = createPublicClient({
+  chain: sepolia,
+  transport: fallback([http(RPC_URL, { retryCount: 2 }), http("https://sepolia.drpc.org", { retryCount: 2 }), http("https://1rpc.io/sepolia", { retryCount: 2 })]),
+});
 
 export async function connectWallet(): Promise<Address> {
   if (!window.ethereum) throw new Error("No browser wallet found. Install MetaMask, or use Demo mode.");
