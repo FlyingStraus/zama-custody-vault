@@ -5,6 +5,7 @@ import { sepolia as zamaSepolia } from "@zama-fhe/sdk/chains";
 import { ADDR, CHAIN_ID, CLIENT, EXPLORER, HALCYON, PARTNER, VAULT, ADDRESS_BOOK, DECIMALS, addrUrl, fmt, short, txUrl, type Contact } from "./config";
 import { connectWallet, makeZama, publicClient, type Zama } from "./zama";
 import { exportLog, loadLog, noteStep, saveLog, txStep, type Step } from "./runlog";
+import { requestApproval, type PolicyDecision } from "./policy";
 
 /* ---------- chain constants ---------- */
 const ACL = zamaSepolia.aclContractAddress as Address;
@@ -208,6 +209,7 @@ type Tx = { batchId: bigint; joins: { tx: Hex; at: number }[]; earlier?: { count
 function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address; push: (s: Step) => void; run: Run; busy: string }) {
   const [from, setFrom] = useState<"USDC" | "cUSDC">("USDC");
   const [amount, setAmount] = useState("250000");
+  const [policy, setPolicy] = useState<{ phase: "asking" | "done"; d?: PolicyDecision }>();
   const [txs, setTxs] = useState<Tx[]>();
   const nb = useNextBatch();
   const amt = units(amount);
@@ -255,7 +257,14 @@ function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address
   // One click: the SDK prepares the unsigned call (encrypting the amount in the browser), the wallet signs it.
   // In production, a custodian's policy engine would approve the prepared call before its MPC signer signs.
   const deposit = () => run("Deposit", async () => {
+    setPolicy(undefined);
     const prepared = await z.vaults.prepareDeposit(VAULT, { account, amount: amt });
+    // MOCK policy API: the prepared, unsigned call goes to Velmora for approval before signing.
+    setPolicy({ phase: "asking" });
+    const d = await requestApproval({ account, calls: prepared.calls.map((c) => ({ to: c.to, data: c.data })), amount: amt });
+    setPolicy({ phase: "done", d });
+    push(noteStep("approve", `MOCK policy API: ${d.approved ? "approved" : "rejected"} (${d.requestId})`, { detail: d.checks.map((c) => `${c.ok ? "✓" : "✗"} ${c.rule}`).join("; ") }));
+    if (!d.approved) throw new Error("Velmora's policy rejected this transaction (mock)");
     for (const c of prepared.calls) {
       const tx = await send(c);
       try {
@@ -294,7 +303,12 @@ function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address
           <button className="ghost" onClick={mint} disabled={!!busy}>Get test USDC</button></div>
       </> : <>
         <p className="hint"><Shield size={12} /> cUSDC → vault. Joins batch {nb ? <b>#{String(nb.id)}</b> : "…"}, closing in <b className="mono">{nb ? clock(nb.left) : "…"}</b>. The amount is encrypted in your browser.</p>
-        <button className="pri big" onClick={deposit} disabled={!!busy}>{busy === "Deposit" ? "Encrypting, then confirm in your wallet…" : `Deposit ${fmt(amt)} cUSDC`}</button>
+        <button className="pri big" onClick={deposit} disabled={!!busy}>{busy !== "Deposit" ? `Deposit ${fmt(amt)} cUSDC` : !policy ? "Encrypting the amount…" : policy.phase === "asking" ? "Asking Velmora's policy API…" : "Approved · confirm in your wallet…"}</button>
+        {policy && <div className="policy">
+          <div className="small"><span className="mockbadge">MOCK</span> Velmora policy API {policy.phase === "asking" ? "· checking the prepared transaction…" : <>· {policy.d!.approved ? <b className="ok">approved</b> : <b className="no">rejected</b>} <span className="mono mut">{policy.d!.requestId}</span></>}</div>
+          {policy.d && <ul>{policy.d.checks.map((c) => <li key={c.rule} className="small">{c.ok ? "✓" : "✗"} {c.rule}</li>)}<li className="small mut">Approvers: {policy.d.approvers.join(", ")}</li></ul>}
+          <div className="small mut">Simulated in the browser. In production this check is enforced at Velmora's MPC signer, so it can't be skipped.</div>
+        </div>}
       </>}
     </section>
     <section className="card">

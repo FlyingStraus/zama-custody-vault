@@ -18,9 +18,30 @@ What I adapted for a custodian, and why:
 |---|---|
 | **Watchers**: the account grants read access to a named address, per token (cUSDC, vault shares or both), for a set number of days; the list shows *granted on* and *ends on* read from chain; revoke any time | Funds have administrators (month-end NAV), auditors (year-end) and regulators (on request). Access must be named, dated, revocable and leave a trail. Built on `sdk.delegations.delegateDecryption` / `revokeDelegation` (ACL user-decryption delegation). |
 | **Watcher page**: a watcher connects its own wallet, enters the client account, sees which balances it may read and until when, and decrypts with its own key | Shows that read access never means sharing the client's key. Without a grant, the decrypt is refused. |
-| **Prepare, then sign**: deposits are built with `vaults.prepareDeposit` (unsigned calls, amount encrypted in the browser), then signed | A custodian never lets a library sign. In production the prepared call goes through Velmora's policy engine and then its MPC signer. Here **MetaMask stands in for both**; any signer that signs transactions and EIP-712 messages fits (see "Swapping MetaMask for an MPC signer"). |
+| **Prepare, approve, then sign**: deposits are built with `vaults.prepareDeposit` (unsigned calls, amount encrypted in the browser), sent to Velmora's policy API (**mocked**), then signed | A custodian never lets a library sign. In production the prepared call goes through Velmora's policy engine and then its MPC signer. Here a mock API and **MetaMask stand in for both**; any signer that signs transactions and EIP-712 messages fits (see "Swapping MetaMask for an MPC signer"). |
 | **Batch-aware deposits**: live countdown to the next cut-off; one row per batch, pending → closing → settled ✓; cancel; claim | Operations think in cut-offs. Cancel is all-or-nothing per batch (repeated joins add up into one position, and `quit` returns all of it); the UI says so. Claims are permissionless: the row shows whether Halcyon or Zama's operator delivered the shares. |
 | **Shield mark on every encrypted value**, dots until decrypted | One glance tells a product manager what the market can see (USDC, shield amounts, batch totals) and what it can't (positions, deposits). |
+
+## Policy approval (mocked) and where it is really enforced
+
+Before a deposit is signed, the app sends the prepared, unsigned transaction to **Velmora's policy
+API** and shows the decision: destination on the allowlist (Zama's cUSDC wrapper), amount within the
+limit, maker-checker. **This API is a mock** (`src/policy.ts`), simulated in the browser and labelled
+MOCK on screen.
+
+Can the approval be bypassed by calling Zama's contracts directly?
+- **In this demo, yes**: MetaMask holds Halcyon's key, so anyone with that key can call the
+  contracts and skip the page.
+- **In production, not by the client**: the client never holds the key. The key is split across
+  Velmora's MPC signing service, and the policy engine runs before the key shares agree to sign. A
+  direct contract call needs a valid signature for that account, and only Velmora's signer can make
+  one.
+- **Caveat**: Zama's contracts don't know Velmora's rules; they accept any valid signature for the
+  account. Enforcement sits at the key, so insiders controlling enough key shares are the residual
+  risk, which MPC quorums and the custodian's own controls exist for.
+- **To enforce it on-chain as well**, the client account can be a smart account (Safe, or EIP-7702)
+  with policy modules (allowlist, co-signers). Not done here; decrypt permits from smart accounts
+  (ERC-1271) were not verified in this build.
 
 ## What is public, what is encrypted (from our run)
 
@@ -120,6 +141,7 @@ MetaMask's DelegationManager (`0xdb9b…`), which calls Zama's contracts. The se
 src/config.ts     addresses, vault definition, names
 src/zama.ts       viem clients (with fallback RPCs) + Zama SDK + vault client
 src/App.tsx       pages: account (balances, Deposit, Watchers), watcher, replay
+src/policy.ts     MOCK of Velmora's policy API (approval before signing)
 src/runlog.ts     activity log and export
 public/run.json   the recorded run the replay uses
 scripts/          the same deposit flow from a server-side key (custodian backend example)

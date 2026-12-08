@@ -80,3 +80,6 @@ footer { font-size: 12px; margin-top: 12px; }
 .pulse.wait { background: light-dark(#d39e00, #f5c242); }
 .status.pending, .status.closed { background: light-dark(#fff6db, #33290c); }
 .claimed { color: var(--ok); font-size: 13.5px; font-weight: 600; }
+.policy { border: 1px dashed var(--line); border-radius: 12px; padding: 10px 12px; display: grid; gap: 4px; }
+.policy ul { margin: 2px 0; padding-left: 18px; }
+.mockbadge { font-size: 11px; font-weight: 700; letter-spacing: .04em; padding: 1px 6px; border-radius: 4px; background: light-dark(#fff1c2, #3a2f0b); color: light-dark(#7a5a00, #f5c242); margin-right: 4px; }
