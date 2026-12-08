@@ -74,7 +74,7 @@ function Shield({ size = 14 }: { size?: number }) {
     <path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3Z" fill="currentColor" /><path d="m8.5 12 2.5 2.5 4.5-5" stroke="var(--bg)" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 }
 function useNextBatch() {
-  const [info, setInfo] = useState<{ id: bigint; at: number }>();
+  const [info, setInfo] = useState<{ id: bigint; at: number; age: number }>();
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   useEffect(() => {
     const read = async () => {
@@ -84,13 +84,17 @@ function useNextBatch() {
           publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER, functionName: "batchCreatedAt", args: [id] }),
           publicClient.readContract({ address: ADDR.depositBatcher, abi: BATCHER, functionName: "batchMinBatchAge", args: [id] }),
         ]);
-        setInfo({ id, at: Number(c + a) });
+        setInfo({ id, at: Number(c + a), age: Number(a) });
       } catch {}
     };
-    read(); const r = setInterval(read, 30000); const s = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    read(); const r = setInterval(read, 10000); const s = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
     return () => { clearInterval(r); clearInterval(s); };
   }, []);
-  return info ? { id: info.id, left: info.at - now } : undefined;
+  if (!info) return undefined;
+  // Past the cut-off the batch waits a minute or two for Zama's operator; show the next one right away
+  // (its cut-off is about one batch age later) so the timer never stalls.
+  if (info.at - now <= 0) return { id: info.id + 1n, left: info.at + info.age - now, estimate: true, closing: info.id };
+  return { id: info.id, left: info.at - now, estimate: false, closing: undefined as bigint | undefined };
 }
 const clock = (s: number) => s <= 0 ? "closing now" : `${Math.floor(s / 3600) ? Math.floor(s / 3600) + "h " : ""}${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 
@@ -138,7 +142,7 @@ export default function App() {
             : page !== "replay" && <button className="pri" onClick={() => w.connect().catch((e) => setErr(errMsg(e)))}>Connect wallet</button>}
         </div>
       </header>
-      <div className="next"><span className="pulse" /> Next deposit batch {nb ? <><a href={batchUrl} target="_blank" rel="noreferrer">#{String(nb.id)}</a> closes in <b className="mono">{clock(nb.left)}</b></> : "…"}</div>
+      <div className="next"><span className="pulse" /> Next deposit batch {nb ? <><a href={batchUrl} target="_blank" rel="noreferrer">#{String(nb.id)}</a> closes in <b className="mono">{nb.estimate ? "≈ " : ""}{clock(nb.left)}</b>{nb.closing !== undefined && <span className="mut"> · #{String(nb.closing)} is closing now</span>}</> : "…"}</div>
       {err && <p className="err" onClick={() => setErr("")} title="Click to dismiss">{err}</p>}
       {page === "account" && <AccountPage w={w} push={push} setErr={setErr} />}
       {page === "watcher" && <WatcherPage w={w} push={push} setErr={setErr} />}
@@ -297,7 +301,7 @@ function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address
       <h3>Your deposits</h3>
       {!txs ? <p className="mut small">Reading the batcher…</p> : txs.length === 0 ? <p className="mut small">No deposits yet.</p> : txs.map((t) => <div key={String(t.batchId)} className={`tx ${t.state}`}>
         <div className="txmain">
-          <span className={`status ${t.state}`}>{t.state === "settled" ? <span className="ching">✓</span> : t.state === "canceled" ? "×" : <span className="pulse" />}</span>
+          <span className={`status ${t.state}`}>{t.state === "settled" ? <span className="ching">✓</span> : t.state === "canceled" ? "×" : <span className="pulse wait" />}</span>
           <div><b>Batch <a href={batchUrl} target="_blank" rel="noreferrer">#{String(t.batchId)}</a></b> <span className="mut small">· <Shield size={11} /> amount encrypted</span>
             <div className="mut small">{t.joins.length > 1 ? `${t.joins.length} deposits: ` : "Deposited "}{t.joins.map((j, k) => <span key={j.tx}>{k ? ", " : ""}{when(j.at)} <a href={txUrl(j.tx)} target="_blank" rel="noreferrer">↗</a></span>)}
               {t.state === "pending" && nb && nb.id === t.batchId && <> · closes in <span className="mono">{clock(nb.left)}</span></>}
@@ -308,7 +312,9 @@ function DepositTab({ z, account, push, run, busy }: { z: Zama; account: Address
         </div>
         <div className="txact">
           {t.state === "pending" && <button onClick={() => { if (t.joins.length < 2 || confirm(`Cancel returns everything you deposited in batch #${t.batchId} (${t.joins.length} deposits), not just one. Continue?`)) cancel(t); }} disabled={!!busy} title="Returns your whole position in this batch">{t.joins.length > 1 ? `Cancel all ${t.joins.length}` : "Cancel"}</button>}
-          {t.state === "settled" && !t.claimTx && <button onClick={() => claim(t)} disabled={!!busy}>Claim now</button>}
+          {t.state === "closed" && <button disabled title="Available once the batch settles">Claim shares</button>}
+          {t.state === "settled" && !t.claimTx && <button className="pri" onClick={() => claim(t)} disabled={!!busy}>{busy === "Claim" ? "Confirm in your wallet…" : "Claim shares"}</button>}
+          {t.state === "settled" && t.claimTx && <span className="claimed">✓ Claimed</span>}
         </div>
       </div>)}
     </section>
