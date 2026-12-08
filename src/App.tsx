@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { decodeEventLog, parseAbi, type Address, type Hex } from "viem";
 import { getDelegationExpiryContract, type EncryptedValue } from "@zama-fhe/sdk";
 import { sepolia as zamaSepolia } from "@zama-fhe/sdk/chains";
 import type { PreparedJoin } from "@zama-fhe/sdk/vaults";
 import { ADDR, AUDITOR, CLIENT, HALCYON, PARTNER, VAULT, CHAIN_ID, fmt, short, txUrl, addrUrl, DECIMALS, ADDRESS_BOOK, EXPLORER, type Contact } from "./config";
+const batchUrl = `${EXPLORER}/address/${ADDR.depositBatcher}#events`;
+const HIDDEN = "•••••";
 import { connectWallet, makeZama, publicClient, type Zama } from "./zama";
-import { exportLog, loadLog, noteStep, saveLog, txStep, type Kind, type Step } from "./runlog";
-import { EXPLAIN, type Explain } from "./explain";
+import { exportLog, loadLog, noteStep, saveLog, txStep, type Step } from "./runlog";
+import { EXPLAIN } from "./explain";
 
 const MOCK_ABI = parseAbi(["function mint(address to, uint256 amount)", "function balanceOf(address) view returns (uint256)"]);
 const BATCHER_ABI = parseAbi([
@@ -16,8 +18,8 @@ const BATCHER_ABI = parseAbi([
   "function batchMinBatchAge(uint256) view returns (uint256)",
 ]);
 const ACCESS_CONTRACTS = [
-  { addr: ADDR.cshare, label: "vault position" },
-  { addr: ADDR.cusdc, label: "cUSDC balance" },
+  { addr: ADDR.cshare, label: "Vault position (cShare)" },
+  { addr: ADDR.cusdc, label: "Confidential USDC (cUSDC)" },
 ] as const;
 const PRESETS = [{ label: "2 h", days: 2 / 24 }, { label: "7 days", days: 7 }, { label: "30 days", days: 30 }, { label: "90 days", days: 90 }];
 type Grant = { contract: Address; label: string; delegate: Address; name: string; expiry: bigint };
@@ -25,38 +27,6 @@ const BOOK_KEY = "velmora-book-v1";
 const loadBook = (): Contact[] => { try { const x = JSON.parse(localStorage.getItem(BOOK_KEY) || "null"); return Array.isArray(x) ? x : ADDRESS_BOOK; } catch { return ADDRESS_BOOK; } };
 const saveBook = (b: Contact[]) => { try { localStorage.setItem(BOOK_KEY, JSON.stringify(b)); } catch {} };
 const isAddr = (a: string) => /^0x[0-9a-fA-F]{40}$/.test(a);
-const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0].slice(0, 220);
-const utc = (d: Date) => d.toISOString().slice(0, 16).replace("T", " ") + " UTC";
-const batchUrl = `${EXPLORER}/address/${ADDR.depositBatcher}#events`;
-
-/* The guided flow: one step at a time. `kinds` are the run-log entries that belong to the step. */
-type FlowId = "connect" | "mint" | "shield" | "deposit" | "batch" | "decrypt" | "grant" | "auditor" | "revoke";
-const FLOW: { id: FlowId; title: string; todo: string; kinds: Kind[] }[] = [
-  { id: "connect", title: `Connect ${PARTNER}'s signer`, todo: `Click Connect and choose ${CLIENT}'s account in MetaMask. MetaMask stands in for ${PARTNER}'s MPC signer.`, kinds: [] },
-  { id: "mint", title: "Get test USDC", todo: `Testnet only: mint mock USDC to ${CLIENT}. One signature. On mainnet the client already holds USDC at ${PARTNER}.`, kinds: ["mint"] },
-  { id: "shield", title: "Shield USDC into cUSDC", todo: "Two signatures: approve, then wrap. The amount is public at this step; from here on balances are encrypted.", kinds: ["approve", "shield"] },
-  { id: "deposit", title: "Deposit into the confidential vault", todo: "Prepare the deposit, check the prepared transaction, then sign. The amount is encrypted in your browser before it leaves.", kinds: ["join"] },
-  { id: "batch", title: "Wait for the batch to settle", todo: "The batch closes at the cut-off and Zama settles it a few minutes later. Until it closes you can cancel and get the deposit back.", kinds: ["dispatched", "finalized", "quit", "claim"] },
-  { id: "decrypt", title: "See the position", todo: `Sign a decrypt request (no transaction, no gas). Only ${CLIENT}'s account can read the value.`, kinds: ["decrypt-own"] },
-  { id: "grant", title: "Give the auditor read access", todo: "Choose who, what and for how long. One transaction; it ends by itself on the date.", kinds: ["grant"] },
-  { id: "auditor", title: "The auditor reads it", todo: "Switch MetaMask to the auditor account, then click Read. The auditor uses its own key.", kinds: ["auditor-decrypt"] },
-  { id: "revoke", title: "Revoke, and check it's gone", todo: `Switch back to ${CLIENT}, click Revoke, then try again as the auditor: it is refused.`, kinds: ["revoke", "auditor-denied"] },
-];
-const CONNECT_EXPLAIN: Explain = { who: "No transaction.", shows: "Nothing.", decrypt: "Nothing yet.", how: `Any signer that can sign transactions and EIP-712 messages fits here: ${PARTNER}'s MPC signer replaces MetaMask with a two-function adapter.` };
-const stepDone = (id: FlowId, log: Step[], connected: boolean) => {
-  const has = (k: Kind) => log.some((s) => s.kind === k);
-  switch (id) {
-    case "connect": return connected;
-    case "mint": return has("mint");
-    case "shield": return has("shield");
-    case "deposit": return has("join");
-    case "batch": return has("finalized") || has("claim");
-    case "decrypt": return log.some((s) => s.kind === "decrypt-own" && s.to?.toLowerCase() === ADDR.cshare.toLowerCase());
-    case "grant": return has("grant");
-    case "auditor": return has("auditor-decrypt");
-    case "revoke": return has("revoke") && log.some((s, i) => s.kind === "auditor-denied" && log.findIndex((x) => x.kind === "revoke") < i);
-  }
-};
 
 /** Countdown to the next deposit batch cut-off, read straight from the batcher (no wallet needed). */
 function useNextBatch() {
@@ -73,79 +43,39 @@ function useNextBatch() {
         setInfo({ id, at: Number(c + a) });
       } catch {}
     };
-    read(); const r = setInterval(read, 30000); const s = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    read(); const r = setInterval(read, 60000); const s = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
     return () => { clearInterval(r); clearInterval(s); };
   }, []);
   return info ? { id: info.id, left: info.at - now } : undefined;
 }
-const hms = (s: number) => s <= 0 ? "now, waiting for Zama's operator" : `${Math.floor(s / 3600) ? Math.floor(s / 3600) + "h " : ""}${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m ${String(s % 60).padStart(2, "0")}s`;
+const mmss = (s: number) => s <= 0 ? "now (waiting for the operator)" : `${Math.floor(s / 3600) ? Math.floor(s / 3600) + "h " : ""}${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m ${String(s % 60).padStart(2, "0")}s`;
+
+function BatchClock() {
+  const nb = useNextBatch();
+  return <div className="clock" title="Read from the deposit batcher: batchCreatedAt + batchMinBatchAge">
+    {nb ? <>Next deposit batch <a href={batchUrl} target="_blank" rel="noreferrer"><b>#{String(nb.id)}</b></a> closes in <b className="mono">{mmss(nb.left)}</b></> : "Reading the batch schedule…"}</div>;
+}
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0].slice(0, 220);
 
 export default function App() {
   const [mode, setMode] = useState<"live" | "demo">(() => (new URLSearchParams(location.search).get("mode") === "live" ? "live" : "demo"));
-  const nb = useNextBatch();
   return (
     <div className="app">
       <header>
-        <div className="brand"><b>{PARTNER}</b> <span className="mut">· Confidential yield for {CLIENT}</span></div>
+        <div><b>{PARTNER}</b><span className="mut"> · Confidential yield · client <b>{CLIENT}</b></span></div>
         <div className="seg" role="tablist" aria-label="Mode">
-          <button role="tab" aria-selected={mode === "demo"} onClick={() => setMode("demo")}>Demo</button>
-          <button role="tab" aria-selected={mode === "live"} onClick={() => setMode("live")}>Live</button>
+          <button role="tab" aria-selected={mode === "demo"} onClick={() => setMode("demo")}>Demo (replay)</button>
+          <button role="tab" aria-selected={mode === "live"} onClick={() => setMode("live")}>Live (MetaMask)</button>
         </div>
       </header>
-      <p className="clock">Next deposit batch {nb ? <><a href={batchUrl} target="_blank" rel="noreferrer">#{String(nb.id)}</a> closes in <b className="mono">{hms(nb.left)}</b></> : "…"}</p>
+      <BatchClock />
       {mode === "live" ? <Live /> : <Demo />}
-      <footer className="mut">Sepolia testnet · vault {VAULT.id} · Zama SDK 3.9.2 · {PARTNER} and {CLIENT} are fictional</footer>
+      <footer className="mut">Sepolia testnet · vault {VAULT.id} · Zama SDK 3.9.2 · fictional partner and client</footer>
     </div>
   );
 }
 
-/* ---------- shared pieces ---------- */
-function Holdings({ rows }: { rows: { k: string; v: string; tag: string; enc?: boolean; act?: ReactNode }[] }) {
-  return <div className="holdings">{rows.map((r) => <div key={r.k} className="h">
-    <span className="mut">{r.k}</span><b className="mono">{r.v}</b><span className={r.enc ? "tag enc" : "tag pub"}>{r.tag}</span>{r.act}</div>)}</div>;
-}
-function ExplainBox({ ex, step, verified }: { ex: Explain; step?: Step; verified?: Record<string, boolean> }) {
-  return <div className="explain">
-    <dl>
-      <dt>Who sends it</dt><dd>{ex.who}</dd>
-      <dt>What the chain shows</dt><dd>{ex.shows}</dd>
-      <dt>Who can decrypt, and by what</dt><dd>{ex.decrypt}</dd>
-      <dt>How and when</dt><dd>{ex.how}</dd>
-    </dl>
-  </div>;
-}
-function Entries({ steps, verified }: { steps: Step[]; verified?: Record<string, boolean> }) {
-  if (!steps.length) return null;
-  return <ul className="entries">{steps.map((s, i) => <li key={i}>
-    <span className="mut mono">{s.time.slice(11, 16)}</span> {s.title}
-    {s.tx && <> · <a href={txUrl(s.tx)} target="_blank" rel="noreferrer">tx {short(s.tx)} ↗</a></>}
-    {s.batchId && <> · <a href={batchUrl} target="_blank" rel="noreferrer">batch #{s.batchId} ↗</a></>}
-    {verified && s.tx && s.tx in verified && <span className={verified[s.tx] ? "ok" : "err"}> {verified[s.tx] ? "verified on-chain ✓" : "not found"}</span>}
-  </li>)}</ul>;
-}
-function FlowList({ log, connected, open, setOpen, render, verified }: {
-  log: Step[]; connected: boolean; open: FlowId; setOpen: (f: FlowId) => void; render: (f: FlowId) => ReactNode; verified?: Record<string, boolean>;
-}) {
-  const current = FLOW.find((f) => !stepDone(f.id, log, connected))?.id;
-  return <ol className="flow">{FLOW.map((f, n) => {
-    const done = stepDone(f.id, log, connected), isOpen = f.id === open, mine = log.filter((s) => f.kinds.includes(s.kind));
-    const last = mine[mine.length - 1];
-    const ex = f.id === "connect" ? CONNECT_EXPLAIN : EXPLAIN[last?.kind ?? f.kinds[0]];
-    return <li key={f.id} className={`${done ? "done" : ""} ${f.id === current ? "cur" : ""} ${isOpen ? "open" : ""}`}>
-      <button className="head" onClick={() => setOpen(f.id)} aria-expanded={isOpen}>
-        <span className="n">{done ? "✓" : n + 1}</span><span className="t">{f.title}</span>{f.id === current && !isOpen && <span className="mut">next</span>}
-      </button>
-      {isOpen && <div className="body">
-        <p className="todo">{f.todo}</p>
-        {render(f.id)}
-        <Entries steps={mine} verified={verified} />
-        <ExplainBox ex={ex} />
-      </div>}
-    </li>;
-  })}</ol>;
-}
-
-/* ---------- Live mode ---------- */
+/* ---------------- Live mode ---------------- */
 function Live() {
   const [account, setAccount] = useState<Address>();
   const [z, setZ] = useState<Zama>();
@@ -158,19 +88,13 @@ function Live() {
   const [prepared, setPrepared] = useState<PreparedJoin>();
   const [batch, setBatch] = useState<any>();
   const [grants, setGrants] = useState<Grant[]>([]);
+  const [grantContract, setGrantContract] = useState<Address>(ADDR.cshare);
+  const [grantDays, setGrantDays] = useState("7");
   const [book, setBook] = useState<Contact[]>(loadBook);
   const [to, setTo] = useState<string>(AUDITOR);
   const [custom, setCustom] = useState("");
   const [newName, setNewName] = useState("");
-  const [grantContract, setGrantContract] = useState<Address>(ADDR.cshare);
-  const [grantDays, setGrantDays] = useState("7");
-  const connected = !!account;
-  const firstOpen = FLOW.find((f) => !stepDone(f.id, log, false) && f.id !== "connect")?.id ?? "connect";
-  const [open, setOpen] = useState<FlowId>("connect");
-  const isClient = account?.toLowerCase() === HALCYON.toLowerCase();
-  const amt = BigInt(Math.max(0, Math.floor(Number(amount) || 0))) * 10n ** BigInt(DECIMALS);
-  const now = Math.floor(Date.now() / 1000);
-
+  const [sel, setSel] = useState<number>(-1);
   const delegates = useMemo(() => {
     const m = new Map<string, Contact>();
     for (const c of book) m.set(c.addr.toLowerCase(), c);
@@ -179,12 +103,13 @@ function Live() {
     }
     return [...m.values()];
   }, [book, log]);
-  const isDelegate = !!account && !isClient && delegates.some((c) => c.addr.toLowerCase() === account.toLowerCase());
   const target = (to === "__custom" ? custom : to) as Address;
   const inBook = book.some((c) => c.addr.toLowerCase() === target.toLowerCase());
-  const active = grants.filter((g) => g.expiry > BigInt(now));
+  const isAuditor = !!account && delegates.some((c) => c.addr.toLowerCase() === account.toLowerCase()) && account.toLowerCase() !== HALCYON.toLowerCase();
+  const isClient = account?.toLowerCase() === HALCYON.toLowerCase();
+  const amt = BigInt(Math.max(0, Math.floor(Number(amount) || 0))) * 10n ** BigInt(DECIMALS);
 
-  const push = (s: Step) => setLog((l) => { const n = [...l, s]; saveLog(n); return n; });
+  const push = (s: Step) => setLog((l) => { const n = [...l, s]; saveLog(n); setSel(n.length - 1); return n; });
   const lastJoin = [...log].reverse().find((s) => s.kind === "join" && s.batchId);
   const batchRef = lastJoin ? { chainId: CHAIN_ID, batcher: ADDR.depositBatcher as Address, batchId: BigInt(lastJoin.batchId!) } : undefined;
 
@@ -192,24 +117,27 @@ function Live() {
     setBusy(label); setErr("");
     try { await f(); } catch (e) { setErr(`${label}: ${errMsg(e)}`); } finally { setBusy(""); }
   }
-  const connect = () => run("Connect", async () => { const a = await connectWallet(); setAccount(a); setZ(makeZama(a)); setOpen(firstOpen); });
+  async function connect() {
+    await run("Connect", async () => { const a = await connectWallet(); setAccount(a); setZ(makeZama(a)); });
+  }
   const disconnect = () => run("Disconnect", async () => {
     try { await window.ethereum?.request({ method: "wallet_revokePermissions", params: [{ eth_accounts: {} }] } as any); } catch {}
     try { z?.sdk.dispose(); } catch {}
-    setAccount(undefined); setZ(undefined); setClear({}); setPrepared(undefined); setBatch(undefined); setOpen("connect");
+    setAccount(undefined); setZ(undefined); setClear({}); setPrepared(undefined); setBatch(undefined);
   });
   useEffect(() => {
     const eth = window.ethereum; if (!eth) return;
     const h = (accs: unknown) => { const a = (accs as Address[])[0]; setAccount(a); setZ(a ? makeZama(a) : undefined); setClear({}); };
     eth.on?.("accountsChanged", h); return () => eth.removeListener?.("accountsChanged", h);
   }, []);
+
   async function refresh() {
     setUsdc(await publicClient.readContract({ address: ADDR.usdc, abi: MOCK_ABI, functionName: "balanceOf", args: [HALCYON] }));
     setGrants(await readGrants(delegates));
   }
-  useEffect(() => { refresh().catch(() => {}); }, [account, delegates.length, log.length]);
+  useEffect(() => { refresh().catch(() => {}); }, [account, delegates.length]);
 
-  // Poll the batch the last join landed in; log dispatch and settlement once each.
+  // Batch tracker: poll the batch the last join landed in.
   useEffect(() => {
     if (!z || !batchRef) return;
     let stop = false;
@@ -217,49 +145,51 @@ function Live() {
       try {
         const b = await z.vaults.readBatch(batchRef, HALCYON);
         if (stop) return; setBatch(b);
-        const order = ["pending", "dispatched", "finalized"];
-        for (const st of ["dispatched", "finalized"] as const)
-          if (order.indexOf(b.state) >= order.indexOf(st) && !loadLog().some((s) => s.kind === st && s.batchId === lastJoin!.batchId))
-            push(noteStep(st, `Batch #${lastJoin!.batchId} ${st}`, { batchId: lastJoin!.batchId,
+        for (const st of ["dispatched", "finalized"] as const) {
+          const order = ["pending", "dispatched", "finalized"];
+          if (order.indexOf(b.state) >= order.indexOf(st) && !log.some((s) => s.kind === st && s.batchId === lastJoin!.batchId))
+            push(noteStep(st, `Batch ${lastJoin!.batchId} ${st}`, { batchId: lastJoin!.batchId,
               detail: st === "finalized" && "exchangeRate" in b ? `exchange rate ${b.exchangeRate.rate} / 10^${b.exchangeRate.decimals}` : "observed with readBatch" }));
+        }
       } catch {}
     };
     tick(); const id = setInterval(tick, 20000); return () => { stop = true; clearInterval(id); };
-  }, [z, lastJoin?.batchId]);
+  }, [z, lastJoin?.batchId, log.length]);
 
-  const sendCall = async (c: { to: Address; data: Hex }) => z!.walletClient.sendTransaction({ to: c.to, data: c.data, value: 0n, account: account!, chain: undefined });
   const mint = () => run("Mint", async () => {
     const tx = await z!.walletClient.writeContract({ address: ADDR.usdc, abi: MOCK_ABI, functionName: "mint", args: [HALCYON, amt], chain: undefined, account: account! });
-    push(await txStep("mint", `Mint ${fmt(amt)} mock USDC (testnet only)`, tx));
+    push(await txStep("mint", `Mint ${fmt(amt)} mock USDC (testnet only)`, tx)); await refresh();
   });
   const shield = () => run("Shield", async () => {
     const t = z!.sdk.createWrappedToken(ADDR.cusdc);
     const a = await t.approveUnderlying(amt);
     push(await txStep("approve", `Approve the cUSDC wrapper for ${fmt(amt)} USDC`, a.txHash));
     const w = await t.wrap(amt);
-    push(await txStep("shield", `Shield ${fmt(amt)} USDC into cUSDC`, w.txHash));
+    push(await txStep("shield", `Shield ${fmt(amt)} USDC into cUSDC`, w.txHash)); await refresh();
   });
   const prepare = () => run("Prepare", async () => { setPrepared(await z!.vaults.prepareDeposit(VAULT, { account: account!, amount: amt })); });
   const send = () => run("Sign and send", async () => {
     for (const c of prepared!.calls) {
-      const tx = await sendCall(c);
+      const tx = await z!.walletClient.sendTransaction({ to: c.to, data: c.data, value: 0n, account: account!, chain: undefined });
       const r = await publicClient.waitForTransactionReceipt({ hash: tx });
       let batchId: string | undefined, handle: string | undefined;
       for (const l of r.logs) {
         if (l.address.toLowerCase() !== ADDR.depositBatcher.toLowerCase()) continue;
-        try { const d = decodeEventLog({ abi: BATCHER_ABI, data: l.data, topics: l.topics }); if (d.eventName === "Joined") { batchId = d.args.batchId.toString(); handle = d.args.amount; } } catch {}
+        try { const d = decodeEventLog({ abi: BATCHER_ABI, data: l.data, topics: l.topics }); batchId = d.args.batchId.toString(); handle = d.args.amount; } catch {}
       }
-      push(await txStep(c.kind === "join" ? "join" : "approve", c.kind === "join" ? `Join deposit batch #${batchId ?? "?"} with an encrypted amount` : "Operator approval for the router", tx, { batchId, handle }));
+      push(await txStep(c.kind === "join" ? "join" : "approve", c.kind === "join" ? `Join deposit batch ${batchId ?? ""} with an encrypted amount` : "Operator approval for the router", tx, { batchId, handle }));
     }
-    setPrepared(undefined); setOpen("batch");
+    setPrepared(undefined);
   });
   const cancel = () => run("Cancel", async () => {
-    const tx = await sendCall(z!.vaults.prepareQuit(batchRef!));
-    push(await txStep("quit", `Cancel: leave batch #${batchRef!.batchId}`, tx, { batchId: batchRef!.batchId.toString() }));
+    const c = z!.vaults.prepareQuit(batchRef!);
+    const tx = await z!.walletClient.sendTransaction({ to: c.to, data: c.data, value: 0n, account: account!, chain: undefined });
+    push(await txStep("quit", `Cancel: leave batch ${batchRef!.batchId}`, tx, { batchId: batchRef!.batchId.toString() }));
   });
   const claim = () => run("Claim", async () => {
-    const tx = await sendCall(z!.vaults.prepareClaim(batchRef!, HALCYON));
-    push(await txStep("claim", `Claim vault shares from batch #${batchRef!.batchId}`, tx, { batchId: batchRef!.batchId.toString() }));
+    const c = z!.vaults.prepareClaim(batchRef!, HALCYON);
+    const tx = await z!.walletClient.sendTransaction({ to: c.to, data: c.data, value: 0n, account: account!, chain: undefined });
+    push(await txStep("claim", `Claim vault shares from batch ${batchRef!.batchId}`, tx, { batchId: batchRef!.batchId.toString() }));
   });
   const decryptOwn = (addr: Address, label: string) => run("Decrypt", async () => {
     const t = z!.sdk.createToken(addr);
@@ -272,113 +202,116 @@ function Live() {
     if (!isAddr(target)) throw new Error("Enter a valid address (0x + 40 hex characters)");
     const days = Number(grantDays);
     if (!(days * 24 >= 1)) throw new Error("Access must last at least 1 hour (Zama's minimum)");
-    if (!inBook && !confirm(`${short(target)} is not in ${PARTNER}'s address book. In production this needs a second approver. Continue?`)) return;
+    if (!inBook && !confirm(`${short(target)} is not in Velmora's address book. In production this needs a second approver. Continue?`)) return;
     const exp = new Date(Date.now() + days * 86400000 + 5 * 60000);
     const r = await z!.sdk.delegations.delegateDecryption({ contractAddress: grantContract, delegateAddress: target, expirationDate: exp });
     const label = ACCESS_CONTRACTS.find((c) => c.addr === grantContract)!.label;
     const who = book.find((c) => c.addr.toLowerCase() === target.toLowerCase())?.name ?? short(target);
-    push(await txStep("grant", `Grant ${who} read access to the ${label} until ${utc(exp)}`, r.txHash, { to: grantContract, detail: `delegate ${target}` }));
+    push(await txStep("grant", `Grant ${who} read access to ${label} for ${days >= 1 ? days + " days" : Math.round(days * 24) + " h"} (until ${exp.toISOString().slice(0, 16).replace("T", " ")} UTC)`, r.txHash, { to: grantContract, detail: `delegate ${target}` }));
+    await refresh();
   });
   const revoke = (g: Grant) => run("Revoke", async () => {
     const r = await z!.sdk.delegations.revokeDelegation({ contractAddress: g.contract, delegateAddress: g.delegate });
-    push(await txStep("revoke", `Revoke ${g.name}'s access to the ${g.label}`, r.txHash, { to: g.contract, detail: `delegate ${g.delegate}` }));
-  });
-  const auditorRead = (contract: Address, label: string) => run("Read as auditor", async () => {
-    const t = z!.sdk.createToken(contract);
-    try {
-      const v = await t.decryptBalanceAs({ delegatorAddress: HALCYON });
-      push(noteStep("auditor-decrypt", `Auditor ${short(account)} reads ${CLIENT}'s ${label}: ${fmt(v)}`, { clear: fmt(v), to: contract, from: account }));
-    } catch (e) {
-      push(noteStep("auditor-denied", `Auditor ${short(account)} is refused ${CLIENT}'s ${label}`, { to: contract, from: account, detail: errMsg(e).slice(0, 120) }));
-    }
+    push(await txStep("revoke", `Revoke ${g.name}'s access to ${g.label}`, r.txHash, { to: g.contract, detail: `delegate ${g.delegate}` }));
+    await refresh();
   });
   const addContact = () => {
     if (!isAddr(custom) || !newName.trim()) { setErr("Address book: enter a name and a valid address"); return; }
     const b = [...book.filter((c) => c.addr.toLowerCase() !== custom.toLowerCase()), { name: newName.trim(), addr: custom as Address, role: "pre-approved" }];
-    setBook(b); saveBook(b); setTo(custom); setNewName(""); setCustom("");
+    setBook(b); saveBook(b); setTo(custom); setNewName("");
   };
-
-  const needClient = !isClient && <p className="warn">Switch MetaMask to {CLIENT}'s account ({short(HALCYON)}) for this step.</p>;
-  const due = batch?.dispatchableAt ? Number(batch.dispatchableAt) - now : undefined;
-  const grantList = <>
-    <p className="mut small">Active grants, read from Zama's ACL contract:</p>
-    {active.length === 0 ? <p className="mut small">None.</p> : active.map((g) => <div key={g.contract + g.delegate} className="grant">
-      <span><b>{g.name}</b> {short(g.delegate)} · {g.label} · until {utc(new Date(Number(g.expiry) * 1000))}</span>
-      {isClient && <button onClick={() => revoke(g)} disabled={!!busy}>Revoke</button>}</div>)}
-  </>;
-
-  const body = (id: FlowId): ReactNode => {
-    switch (id) {
-      case "connect": return connected
-        ? <div className="act"><span>Connected <a href={addrUrl(account!)} target="_blank" rel="noreferrer">{short(account)}</a> · {isClient ? `${CLIENT}'s account` : isDelegate ? "a delegate (auditor)" : <span className="warn">not one of the demo accounts</span>}</span>
-            <button onClick={disconnect} disabled={!!busy}>Disconnect</button></div>
-        : <button className="primary" onClick={connect} disabled={!!busy}>Connect MetaMask</button>;
-      case "mint": return isClient ? <div className="act">
-        <label>Amount <input className="num" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9]/g, ""))} /> USDC</label>
-        <button className="primary" onClick={mint} disabled={!!busy}>Mint {fmt(amt)} USDC</button></div> : needClient;
-      case "shield": return isClient ? <div className="act"><button className="primary" onClick={shield} disabled={!!busy}>Shield {fmt(amt)} USDC</button></div> : needClient;
-      case "deposit": return !isClient ? needClient : !prepared
-        ? <div className="act"><button className="primary" onClick={prepare} disabled={!!busy}>Prepare deposit of {fmt(amt)} USDC</button></div>
-        : <div className="prep">
-          <b>Prepared, not yet signed</b> <span className="mut small">(this is what {PARTNER}'s policy engine checks)</span>
-          {prepared.calls.map((c, i) => <div key={i} className="small">{c.kind} → <a href={addrUrl(c.to)} target="_blank" rel="noreferrer">{short(c.to)}</a>{c.to.toLowerCase() === ADDR.cusdc.toLowerCase() ? " cUSDC.confidentialTransferAndCall → deposit batcher" : ""} · amount <b>encrypted</b></div>)}
-          <div className="approved small">Approved by ops@velmora · 2 of 2 <span className="mut">(stand-in for the policy engine)</span></div>
-          <button className="primary" onClick={send} disabled={!!busy}>Sign and send</button></div>;
-      case "batch": return !batchRef ? <p className="mut">Deposit first.</p> : <div className="act">
-        <p>Batch <a href={batchUrl} target="_blank" rel="noreferrer">#{lastJoin!.batchId}</a> · <b>{batch?.state ?? "…"}</b>
-          {batch?.state === "pending" && due !== undefined && <> · closes in <span className="mono">{hms(due)}</span></>}
-          {batch?.state === "finalized" && "exchangeRate" in batch && <span className="mut"> · exchange rate {String(batch.exchangeRate.rate)} / 10^{batch.exchangeRate.decimals}</span>}</p>
-        {isClient && batch?.actions?.includes("quit") && <button onClick={cancel} disabled={!!busy}>Cancel deposit</button>}
-        {isClient && batch?.actions?.includes("claim") && <button className="primary" onClick={claim} disabled={!!busy}>Claim shares</button>}
-        {batch?.state === "finalized" && !batch?.actions?.includes("claim") && <p className="mut small">Shares already delivered (claim is permissionless; Zama's operator sent it).</p>}
-      </div>;
-      case "decrypt": return isClient ? <div className="act"><button className="primary" onClick={() => decryptOwn(ADDR.cshare, "vault position")} disabled={!!busy}>Decrypt the vault position</button>
-        <button onClick={() => decryptOwn(ADDR.cusdc, "cUSDC balance")} disabled={!!busy}>Decrypt cUSDC</button></div> : needClient;
-      case "grant": return <div className="act">
-        {isClient ? <div className="grantform">
-          <label>Who <select value={to} onChange={(e) => setTo(e.target.value)}>
-            {book.map((c) => <option key={c.addr} value={c.addr}>{c.name} · {short(c.addr)}</option>)}
-            <option value="__custom">Other address…</option></select></label>
-          <label>Can read <select value={grantContract} onChange={(e) => setGrantContract(e.target.value as Address)}>{ACCESS_CONTRACTS.map((c) => <option key={c.addr} value={c.addr}>{CLIENT}'s {c.label}</option>)}</select></label>
-          <label>For <input className="num days" inputMode="decimal" value={grantDays} onChange={(e) => setGrantDays(e.target.value.replace(/[^0-9.]/g, ""))} /> days</label>
-          <span className="chips">{PRESETS.map((p) => <button key={p.label} className="chip" onClick={() => setGrantDays(String(+p.days.toFixed(4)))}>{p.label}</button>)}</span>
-          <button className="primary" onClick={grant} disabled={!!busy}>Grant access</button>
-          {to === "__custom" && <details open className="more"><summary>Other address</summary>
-            <input className="addr" placeholder="0x…" value={custom} onChange={(e) => setCustom(e.target.value.trim())} />
-            <input placeholder="Name for the address book" value={newName} onChange={(e) => setNewName(e.target.value)} />
-            <button onClick={addContact} disabled={!isAddr(custom) || !newName.trim()}>Add to address book</button>
-            {isAddr(custom) && !inBook && <p className="warn small">Not in the address book: in production this needs a second approver.</p>}
-          </details>}
-        </div> : needClient}
-        {grantList}</div>;
-      case "auditor": return <div className="act">
-        {isDelegate ? ACCESS_CONTRACTS.map((c) => <button key={c.addr} className={c.addr === ADDR.cshare ? "primary" : ""} onClick={() => auditorRead(c.addr, c.label)} disabled={!!busy}>Read {CLIENT}'s {c.label}</button>)
-          : <p className="warn">Switch MetaMask to the auditor's account ({short(AUDITOR)}).</p>}
-        {grantList}</div>;
-      case "revoke": return <div className="act">{grantList}
-        {isDelegate && <button onClick={() => auditorRead(ADDR.cshare, "vault position")} disabled={!!busy}>Try reading again as the auditor</button>}</div>;
+  const auditorRead = (contract: Address, label: string) => run("Auditor decrypt", async () => {
+    const t = z!.sdk.createToken(contract);
+    try {
+      const v = await t.decryptBalanceAs({ delegatorAddress: HALCYON });
+      push(noteStep("auditor-decrypt", `Auditor decrypts ${CLIENT}'s ${label}: ${fmt(v)}`, { clear: fmt(v), to: contract, from: AUDITOR }));
+    } catch (e) {
+      push(noteStep("auditor-denied", `Auditor is refused ${CLIENT}'s ${label}: ${errMsg(e).slice(0, 90)}`, { to: contract, from: AUDITOR }));
     }
-  };
+  });
+
+  const now = Math.floor(Date.now() / 1000);
+  const due = batch?.dispatchableAt ? Number(batch.dispatchableAt) - now : undefined;
+  const shown = sel >= 0 ? log[sel] : log[log.length - 1];
 
   return (
-    <main>
-      <div className="who">{connected ? <>Signer <a href={addrUrl(account!)} target="_blank" rel="noreferrer">{short(account)}</a> {isClient ? `(${CLIENT})` : isDelegate ? "(auditor)" : ""} <button className="chip" onClick={disconnect} disabled={!!busy}>Disconnect</button></>
-        : <button className="chip" onClick={connect} disabled={!!busy}>Connect MetaMask</button>}</div>
-      <Holdings rows={[
-        { k: "USDC", v: usdc === undefined ? "…" : fmt(usdc), tag: "Public" },
-        { k: "cUSDC", v: clear[ADDR.cusdc] ?? "•••••", tag: `Encrypted · only ${CLIENT}`, enc: true },
-        { k: "Vault position", v: clear[ADDR.cshare] ?? "•••••", tag: `Encrypted · only ${CLIENT}`, enc: true },
-      ]} />
-      <FlowList log={log} connected={connected} open={open} setOpen={setOpen} render={body} />
-      {busy && <p className="busy">{busy}… confirm in MetaMask if it asks.</p>}
-      {err && <p className="err">{err}</p>}
-      <details className="details"><summary>Details · run log ({log.length} steps)</summary>
-        <Entries steps={log} />
-        <div className="act">
-          <button onClick={() => exportLog(log)} disabled={!log.length}>Export run.json</button>
-          <button onClick={() => { if (confirm("Clear the local run log?")) { setLog([]); saveLog([]); } }}>Clear log</button>
+    <main className="grid">
+      <section className="col">
+        <div className="card">
+          <h2>Signer</h2>
+          {!account ? <button className="primary" onClick={connect} disabled={!!busy}>Connect MetaMask</button> : (
+            <p>Connected <a href={addrUrl(account)} target="_blank">{short(account)}</a> <button className="chip" onClick={disconnect} disabled={!!busy}>Disconnect</button> ·{" "}
+              {isClient ? `${CLIENT}'s account` : isAuditor ? "the auditor" : <span className="warn">not a demo account</span>}
+              <br /><span className="mut">MetaMask stands in for {PARTNER}'s MPC signer. Any signer that signs transactions and EIP-712 messages fits.</span></p>
+          )}
         </div>
-      </details>
+
+        <div className="card">
+          <h2>Holdings · {CLIENT} <a className="mut" href={addrUrl(HALCYON)} target="_blank">{short(HALCYON)}</a></h2>
+          <Row k="USDC" v={usdc === undefined ? "…" : fmt(usdc)} tag="Public" />
+          <Row k="cUSDC" v={clear[ADDR.cusdc] ?? HIDDEN} tag={`Encrypted · only ${CLIENT}`}
+            act={isClient && <button onClick={() => decryptOwn(ADDR.cusdc, "cUSDC balance")} disabled={!!busy}>Decrypt</button>} />
+          <Row k="Vault position (cShare)" v={clear[ADDR.cshare] ?? HIDDEN} tag={`Encrypted · only ${CLIENT}`}
+            act={isClient && <button onClick={() => decryptOwn(ADDR.cshare, "vault position")} disabled={!!busy}>Decrypt</button>} />
+        </div>
+
+        {isClient && <div className="card">
+          <h2>Allocate to confidential yield</h2>
+          <label className="amt">Amount <input inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9]/g, ""))} /> USDC</label>
+          <ol className="steps">
+            <li><button onClick={mint} disabled={!!busy}>1 · Mint mock USDC</button> <span className="mut">testnet only</span></li>
+            <li><button onClick={shield} disabled={!!busy}>2 · Shield into cUSDC</button> <span className="mut">approve + wrap · amount public</span></li>
+            <li><button onClick={prepare} disabled={!!busy}>3 · Prepare the deposit</button> <span className="mut">unsigned calls from the SDK</span></li>
+          </ol>
+          {prepared && <div className="prep">
+            <b>Prepared transactions</b> <span className="mut">(what {PARTNER}'s policy must allow)</span>
+            {prepared.calls.map((c, i) => <div key={i} className="call"><code>{c.kind}</code> → <a href={addrUrl(c.to)} target="_blank">{short(c.to)}</a> {c.to.toLowerCase() === ADDR.cusdc.toLowerCase() ? "cUSDC.confidentialTransferAndCall" : ""} · amount <b>encrypted</b> · {c.data.length / 2 - 1} bytes</div>)}
+            <div className="approved">Approved by ops@velmora · 2 of 2 <span className="mut">(stand-in for the policy engine)</span></div>
+            <button className="primary" onClick={send} disabled={!!busy}>4 · Sign and send</button>
+          </div>}
+        </div>}
+
+        {batchRef && <div className="card">
+          <h2>Batch <a href={batchUrl} target="_blank" rel="noreferrer">#{lastJoin!.batchId}</a> <span className="mut">deposit batcher {short(ADDR.depositBatcher)}</span></h2>
+          <p>State: <b>{batch?.state ?? "…"}</b>{batch?.state === "pending" && due !== undefined && <> · cut-off {due > 0 ? `in ${Math.ceil(due / 60)} min` : "reached, waiting for the operator"}</>}</p>
+          {batch?.state === "finalized" && "exchangeRate" in batch && <p className="mut">Exchange rate frozen: {String(batch.exchangeRate.rate)} / 10^{batch.exchangeRate.decimals}</p>}
+          <div className="row-btns">
+            {isClient && batch?.actions?.includes("quit") && <button onClick={cancel} disabled={!!busy}>Cancel (quit)</button>}
+            {isClient && batch?.actions?.includes("claim") && <button onClick={claim} disabled={!!busy}>Claim shares</button>}
+          </div>
+        </div>}
+
+        <div className="card">
+          <h2>Read access <span className="mut">who may decrypt {CLIENT}'s values, and until when</span></h2>
+          {isClient && <div className="grantform">
+            <label>To <select value={to} onChange={(e) => setTo(e.target.value)}>
+              {book.map((c) => <option key={c.addr} value={c.addr}>{c.name} · {short(c.addr)}</option>)}
+              <option value="__custom">Other address…</option></select></label>
+            {to === "__custom" && <>
+              <input className="addr" placeholder="0x…" value={custom} onChange={(e) => setCustom(e.target.value.trim())} />
+              <input placeholder="Name (to add to the book)" value={newName} onChange={(e) => setNewName(e.target.value)} />
+              <button onClick={addContact} disabled={!isAddr(custom) || !newName.trim()}>Add to address book</button>
+              {isAddr(custom) && !inBook && <span className="warn">Not in the address book: needs a second approver in production</span>}
+            </>}
+            <label>Read <select value={grantContract} onChange={(e) => setGrantContract(e.target.value as Address)}>{ACCESS_CONTRACTS.map((c) => <option key={c.addr} value={c.addr}>{c.label}</option>)}</select></label>
+            <label>For <input className="days" inputMode="decimal" value={grantDays} onChange={(e) => setGrantDays(e.target.value.replace(/[^0-9.]/g, ""))} /> days</label>
+            <span className="chips">{PRESETS.map((p) => <button key={p.label} className="chip" onClick={() => setGrantDays(String(+p.days.toFixed(4)))}>{p.label}</button>)}</span>
+            <button className="primary" onClick={grant} disabled={!!busy}>Grant access</button>
+          </div>}
+          <p className="mut">Active grants, read from Zama's ACL contract on every load:</p>
+          {grants.filter((g) => g.expiry > BigInt(now)).length === 0 ? <p className="mut">None.</p> :
+            grants.filter((g) => g.expiry > BigInt(now)).map((g) => <div key={g.contract + g.delegate} className="grant">
+              <span><b>{g.name}</b> {short(g.delegate)} · {g.label} · until {new Date(Number(g.expiry) * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC</span>
+              {isClient && <button onClick={() => revoke(g)} disabled={!!busy}>Revoke</button>}
+            </div>)}
+          {isAuditor && <div className="row-btns">{ACCESS_CONTRACTS.map((c) => <button key={c.addr} onClick={() => auditorRead(c.addr, c.label)} disabled={!!busy}>As {short(account)}: read {CLIENT}'s {c.label}</button>)}</div>}
+        </div>
+        {busy && <p className="busy">{busy}… confirm in MetaMask if asked.</p>}
+        {err && <p className="err">{err}</p>}
+      </section>
+      <Side log={log} shown={shown} onSel={setSel} sel={sel} extra={<>
+        <button onClick={() => exportLog(log)} disabled={!log.length}>Export run.json</button>
+        <button onClick={() => { if (confirm("Clear the local run log?")) { setLog([]); saveLog([]); } }}>Clear log</button></>} />
     </main>
   );
 }
@@ -393,42 +326,77 @@ async function readGrants(people: Contact[]): Promise<Grant[]> {
   return out;
 }
 
-/* ---------- Demo mode: replay the recorded run ---------- */
+function Row({ k, v, tag, act }: { k: string; v: string; tag: string; act?: React.ReactNode }) {
+  return <div className="hrow"><span>{k}</span><span className="val">{v}</span><span className={tag === "Public" ? "tag pub" : "tag enc"}>{tag}</span><span>{act}</span></div>;
+}
+
+/* ---------------- Side panel: explainer + log (both modes) ---------------- */
+function Side({ log, shown, sel, onSel, extra, verified }: { log: Step[]; shown?: Step; sel: number; onSel: (i: number) => void; extra?: React.ReactNode; verified?: Record<string, boolean> }) {
+  const ex = shown ? EXPLAIN[shown.kind] : undefined;
+  return (
+    <aside className="col">
+      <div className="card explain">
+        <h2>{shown ? shown.title : "What happens at each step"}</h2>
+        {ex ? <dl>
+          <dt>Who sent it</dt><dd>{ex.who}</dd>
+          <dt>What the chain shows</dt><dd>{ex.shows}</dd>
+          <dt>Who can decrypt, by what</dt><dd>{ex.decrypt}</dd>
+          <dt>How and when</dt><dd>{ex.how}</dd>
+        </dl> : <p className="mut">Each step will show who sent it, what is public, who can decrypt and how.</p>}
+        {shown?.tx && <p><a href={txUrl(shown.tx)} target="_blank">View transaction on Etherscan ↗</a>{verified && shown.tx in verified && <span className={verified[shown.tx] ? "ok" : "err"}> {verified[shown.tx] ? "verified on-chain ✓" : "not found"}</span>}</p>}
+        {shown?.handle && <p className="mut">Handle on-chain: <code>{short(shown.handle)}</code></p>}
+      </div>
+      <div className="card">
+        <h2>Run log <span className="mut">{log.length} steps</span></h2>
+        <ol className="log">{log.map((s, i) => <li key={i} className={i === (sel < 0 ? log.length - 1 : sel) ? "on" : ""} onClick={() => onSel(i)}>
+          <span className="mut">{s.time.slice(11, 16)}</span> {s.title}{s.tx && <> · <a href={txUrl(s.tx)} target="_blank" onClick={(e) => e.stopPropagation()}>{short(s.tx)}</a></>}{s.batchId && <> · <a href={batchUrl} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>batch #{s.batchId}</a></>}</li>)}</ol>
+        <div className="row-btns">{extra}</div>
+      </div>
+    </aside>
+  );
+}
+
+/* ---------------- Demo mode: replay the recorded run ---------------- */
 function Demo() {
   const [steps, setSteps] = useState<Step[]>();
   const [i, setI] = useState(0);
   const [verified, setVerified] = useState<Record<string, boolean>>({});
   const [err, setErr] = useState("");
   useEffect(() => {
-    fetch("./run.json").then((r) => r.json()).then((d) => setSteps(d.steps)).catch(() => setErr("No recorded run yet. Make one in Live mode, then Export run."));
+    fetch("./run.json").then((r) => r.json()).then((d) => setSteps(d.steps)).catch(() => setErr("No recorded run yet (public/run.json). Make one in Live mode, then Export run."));
   }, []);
-  const upto = useMemo(() => steps?.slice(0, i + 1) ?? [], [steps, i]);
   useEffect(() => {
-    for (const s of upto) if (s.tx && !(s.tx in verified))
-      publicClient.getTransactionReceipt({ hash: s.tx as Hex }).then((r) => setVerified((v) => ({ ...v, [s.tx!]: r.status === "success" }))).catch(() => setVerified((v) => ({ ...v, [s.tx!]: false })));
-  }, [upto]);
-  if (err) return <main><p className="card">{err}</p></main>;
-  if (!steps) return <main><p className="card">Loading the recorded run…</p></main>;
-  const cur = steps[i];
-  const open = (FLOW.find((f) => f.kinds.includes(cur.kind))?.id ?? "connect") as FlowId;
-  const pick = (k: Kind) => [...upto].reverse().find((s) => s.kind === k);
-  const pos = [...upto].reverse().find((s) => s.kind === "decrypt-own" && s.to?.toLowerCase() === ADDR.cshare.toLowerCase());
+    const s = steps?.[i]; if (!s?.tx || s.tx in verified) return;
+    publicClient.getTransactionReceipt({ hash: s.tx as Hex }).then((r) => setVerified((v) => ({ ...v, [s.tx!]: r.status === "success" }))).catch(() => setVerified((v) => ({ ...v, [s.tx!]: false })));
+  }, [steps, i]);
+  const upto = useMemo(() => steps?.slice(0, i + 1) ?? [], [steps, i]);
+  if (err) return <main className="grid"><section className="col"><div className="card"><p>{err}</p></div></section></main>;
+  if (!steps) return <main className="grid"><section className="col"><div className="card"><p>Loading the recorded run…</p></div></section></main>;
+  const pick = (k: Step["kind"]) => [...upto].reverse().find((s) => s.kind === k);
+  const pos = pick("decrypt-own");
   return (
-    <main>
-      <div className="replay">
-        <p className="mut small">A replay of our real Sepolia run, no wallet needed. Each transaction links to Etherscan and is re-checked on-chain as you go. Decrypted values are shown as recorded, since decrypting needs {CLIENT}'s key.</p>
-        <div className="act">
-          <button onClick={() => setI(Math.max(0, i - 1))} disabled={i === 0}>← Back</button>
-          <span className="mono">Step {i + 1} / {steps.length}</span>
-          <button className="primary" onClick={() => setI(Math.min(steps.length - 1, i + 1))} disabled={i === steps.length - 1}>Next →</button>
+    <main className="grid">
+      <section className="col">
+        <div className="card">
+          <h2>Replay of our Sepolia run</h2>
+          <p className="mut">No wallet needed. Every step below happened on Sepolia; each transaction links to Etherscan and is re-checked on-chain as you step through. Decrypted values are shown as recorded, since decrypting needs {CLIENT}'s key.</p>
+          <div className="row-btns">
+            <button onClick={() => setI(Math.max(0, i - 1))} disabled={i === 0}>← Back</button>
+            <span>Step {i + 1} of {steps.length}</span>
+            <button className="primary" onClick={() => setI(Math.min(steps.length - 1, i + 1))} disabled={i === steps.length - 1}>Next →</button>
+          </div>
         </div>
-      </div>
-      <Holdings rows={[
-        { k: "Deposit batch", v: pick("join")?.batchId ? `#${pick("join")!.batchId}` : "—", tag: "Public" },
-        { k: "Deposit amount", v: pick("join") ? "•••••" : "—", tag: `Encrypted · only ${CLIENT}`, enc: true },
-        { k: "Vault position", v: pos?.clear ?? (pick("finalized") ? "•••••" : "—"), tag: pos ? `Decrypted by ${CLIENT}` : `Encrypted · only ${CLIENT}`, enc: !pos },
-      ]} />
-      <FlowList log={upto} connected open={open} setOpen={() => {}} render={() => null} verified={verified} />
+        <div className="card">
+          <h2>Holdings · {CLIENT} <a className="mut" href={addrUrl(HALCYON)} target="_blank">{short(HALCYON)}</a></h2>
+          <Row k="Shielded so far (cUSDC)" v={pick("shield") ? "yes" : "—"} tag="Public" />
+          <Row k="Deposit batch" v={pick("join")?.batchId ?? "—"} tag="Public" />
+          <Row k="Deposit amount" v={pick("join") ? HIDDEN : "—"} tag={`Encrypted · only ${CLIENT}`} />
+          <Row k="Batch state" v={pick("finalized") ? "finalized" : pick("dispatched") ? "dispatched" : pick("join") ? "pending" : "—"} tag="Public" />
+          <Row k="Vault position" v={pos?.clear ?? (pick("claim") || pick("finalized") ? HIDDEN : "—")} tag={pos ? `Decrypted by ${CLIENT} at ${pos.time.slice(11, 16)}` : `Encrypted · only ${CLIENT}`} />
+          <Row k="Auditor access" v={pick("revoke") && upto.lastIndexOf(pick("revoke")!) > upto.lastIndexOf(pick("grant")!) ? "revoked" : pick("grant") ? "granted" : "—"} tag="Public (ACL)" />
+        </div>
+      </section>
+      <Side log={upto} shown={steps[i]} sel={i} onSel={setI} verified={verified} />
     </main>
   );
 }
