@@ -22,6 +22,22 @@ What I adapted for a custodian, and why:
 | **Batch-aware deposits**: live countdown to the next cut-off; one row per batch, pending → closing → settled ✓; cancel; claim | Operations think in cut-offs. Cancel is all-or-nothing per batch (repeated joins add up into one position, and `quit` returns all of it); the UI says so. Claims are permissionless: the row shows whether Halcyon or Zama's operator delivered the shares. |
 | **Shield mark on every encrypted value**, dots until decrypted | One glance tells a product manager what the market can see (USDC, shield amounts, batch totals) and what it can't (positions, deposits). |
 
+## Use case worth highlighting: fix a pending deposit before the cut-off
+
+A custodian's client sends the wrong amount, or changes its mind. Until the batch's cut-off it can
+cancel and send again, in the same batch:
+
+1. Deposit 10 cUSDC into batch #2134, then a second deposit into #2134. Deposits into one batch add
+   up into **one** encrypted position.
+2. Cancel (`quit`): the **whole** position comes back as cUSDC, both deposits (Halcyon decrypts
+   200,010 again). Cancel is all-or-nothing per batch.
+3. Deposit 11 cUSDC into #2134 again, a fresh position, before the cut-off.
+4. #2134 settles; Halcyon claims and holds 50,011 shares (50,000 from #2133 + 11).
+
+Nothing about the corrected amount is visible on-chain: only that Halcyon joined, left and joined
+again. The app shows one row per batch, counts only deposits after the last cancel, and asks for
+confirmation when a cancel covers several deposits. All of it is in the Replay tab.
+
 ## Policy approval (mocked) and where it is really enforced
 
 Before a deposit is signed, the app sends the prepared, unsigned transaction to **Velmora's policy
@@ -130,6 +146,7 @@ Accounts in the run: Halcyon `0x0D4eA9A391C15db5Cde9E36274faf119DbbD4215`, watch
 | Batch #2134 closed (Zama's operator) | [`0x9ceab2f5…`](https://sepolia.etherscan.io/tx/0x9ceab2f506ea6550ea7888f0c87d027eef07c26036c01d36426e0924af23f8c6) |
 | Batch #2134 settled, share price 1.000000 (Zama's operator) | [`0xe5aa2cdd…`](https://sepolia.etherscan.io/tx/0xe5aa2cdd2dd07b22c38933c2e8caef454c64e2b113c0f264f27131e01dfa6970) |
 | Claim shares, batch #2134 | [`0xd5a5e0ac…`](https://sepolia.etherscan.io/tx/0xd5a5e0ac8138075ac6281ad3c4f553966d5c9310324ea03d711a26bbd9f3cef2) |
+| Revoke watcher: cUSDC only (vault shares stay readable) | [`0xae14f25a…`](https://sepolia.etherscan.io/tx/0xae14f25ab930fcdd923690f8f9ae2e21a46731021a8eda65d853a506e36cc8f3) |
 | **First run (batch #2133)** | |
 | Mint 250,000 mock USDC | [`0x0a515e11…`](https://sepolia.etherscan.io/tx/0x0a515e114aaf3ffda3be7619ae4b144a1ea6d8d28a02602ed3ce3856965a7f5f) |
 | Shield 250,000 USDC → cUSDC | [`0x26389e5c…`](https://sepolia.etherscan.io/tx/0x26389e5c6dac8a292ca175b31c287bec57336f19cba5ba4dcbabe6156b840f60) |

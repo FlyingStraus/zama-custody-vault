@@ -27,12 +27,13 @@ Smaller things that also cost time:
 
 ## How I used AI
 
-I worked with Claude (Claude Code) throughout:
-- reading Zama's docs and the SDK package (types and compiled code) to find what to show a
-  custodian: prepare-then-sign, delegated decryption, permissionless claim, per-batch cancel;
-- writing the React app and the chain-reading code, and checking it against Sepolia from the
-  terminal;
-- drafting this file, the README and the video script, which I then edited.
+I built the app with Claude Code: I steered, Claude wrote the code. The website is vibe-coded.
+What I did myself: I read the vault and SDK docs, chose the custodian angle, and thought through
+the cases a custodian's client would actually hit, then tested each one on Sepolia. For example:
+deposit, cancel mid-batch, and deposit again into the same batch before the cut-off (a wrong
+amount or a client changing its mind); dated read access for an auditor, revoked per token.
+Claude also helped me read the SDK package code to check what the docs didn't say, and drafted the
+README and this file, which I edited.
 
 **One thing it got wrong.** It first told me a watcher grant could only cover one contract at a
 time, with no "whole wallet" option. Reading the SDK further, it found `WILDCARD_CONTRACT`, a single
@@ -42,11 +43,11 @@ decrypt (which Zama checks itself) worked. Access is now read directly from the 
 
 ## Where the time went
 
-About 5 focused hours, plus batch waits (about an hour each on Sepolia; I worked on the app while
-they ran):
+About 5 focused hours (plus a 30-minute lunch break, not counted), and the batch waits, about an
+hour each on Sepolia, which ran while I worked:
 - reading the vault docs and the SDK, choosing the custodian angle: ~1 h
-- shield, deposit, batch tracking, cancel and claim: ~1 h
-- watchers (grant, list with dates, revoke, watcher page): ~45 min
-- UI: tried several layouts before this one: ~1 h
-- RPC reliability (log-range limits, fallbacks, Blockscout): ~30 min
-- README, this file, the video: ~45 min
+- thinking through client cases and testing them on Sepolia (cancel and resubmit, watchers): ~1 h 15 min
+- shield, deposit, batch tracking, cancel and claim: ~25 min
+- UI iterations (several layouts before this one): ~1 h 30 min
+- RPC reliability (log-range limits, fallbacks, Blockscout): ~15 min
+- README, this file and the video: ~30 min

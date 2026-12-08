@@ -3,7 +3,7 @@
   "network": "sepolia",
   "account": "0x0D4eA9A391C15db5Cde9E36274faf119DbbD4215",
   "watcher": "0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204",
-  "note": "One pass from our 8 Dec 2026 Sepolia run (raw export: run/raw-run-2026-12-08.json): shield, add a watcher, deposit twice, cancel, deposit again, batch #2134 settles, claim. Every tx is unchanged; amounts are what Halcyon and the watcher decrypted.",
+  "note": "One pass from our 8 Dec 2026 Sepolia run (raw export: run/raw-run-2026-12-08.json): shield, add a watcher, deposit twice, cancel, deposit again, batch #2134 settles, claim, then revoke one token and the watcher keeps only the other. Every tx is unchanged; amounts are what Halcyon and the watcher decrypted.",
   "steps": [
     {
       "kind": "mint",
@@ -142,6 +142,24 @@
       "handle": "0x7d0d0cad6217d17fde6d3d18b8902ccd04f604d0c9ff0000000000aa36a70500",
       "clear": "50,011",
       "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70"
+    },
+    {
+      "kind": "revoke",
+      "title": "Revoke the watcher's access to cUSDC (vault-shares access stays)",
+      "tx": "0xae14f25ab930fcdd923690f8f9ae2e21a46731021a8eda65d853a506e36cc8f3",
+      "block": "12295285",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "time": "2026-12-08T12:00:36.000Z",
+      "detail": "delegate 0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Watcher still reads Halcyon's vault shares: 50,011; access is per token, so cUSDC is now closed to it",
+      "time": "2026-12-08T12:12:33.943Z",
+      "clear": "50,011",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204"
     }
   ]
 }
