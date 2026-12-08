@@ -91,6 +91,7 @@ function Live() {
   const [err, setErr] = useState("");
   const [usdc, setUsdc] = useState<bigint>();
   const [clear, setClear] = useState<Record<string, string>>({});
+  const [readBy, setReadBy] = useState<Record<string, string>>({});
   const [amount, setAmount] = useState("250000");
   const [prepared, setPrepared] = useState<PreparedJoin>();
   const [batch, setBatch] = useState<any>();
@@ -138,7 +139,7 @@ function Live() {
   });
   useEffect(() => {
     const eth = window.ethereum; if (!eth) return;
-    const h = (accs: unknown) => { const a = (accs as Address[])[0]; setAccount(a); setZ(a ? makeZama(a) : undefined); setClear({}); };
+    const h = (accs: unknown) => { const a = (accs as Address[])[0]; setAccount(a); setZ(a ? makeZama(a) : undefined); setClear({}); setReadBy({}); };
     eth.on?.("accountsChanged", h); return () => eth.removeListener?.("accountsChanged", h);
   }, []);
 
@@ -222,9 +223,9 @@ function Live() {
   const decryptOwn = (addr: Address, label: string) => run("Decrypt", async () => {
     const t = z!.sdk.createToken(addr);
     const handle = (await t.confidentialBalanceOf(HALCYON)) as EncryptedValue;
-    if (handle === ZERO) { setClear((c) => ({ ...c, [addr]: "0" })); return; } // no encrypted value yet: it is simply 0
+    if (handle === ZERO) { setClear((c) => ({ ...c, [addr]: "0" })); setReadBy((r) => ({ ...r, [addr]: "client" })); return; } // no encrypted value yet: it is simply 0
     const v = await t.balanceOf(HALCYON);
-    setClear((c) => ({ ...c, [addr]: fmt(v) }));
+    setClear((c) => ({ ...c, [addr]: fmt(v) })); setReadBy((r) => ({ ...r, [addr]: "client" }));
     push(noteStep("decrypt-own", `${CLIENT} decrypts its ${label}: ${fmt(v)}`, { handle, clear: fmt(v), to: addr }));
   });
   const grant = () => run("Grant", async () => {
@@ -257,15 +258,17 @@ function Live() {
       return;
     }
     const handle = (await t.confidentialBalanceOf(HALCYON)) as EncryptedValue;
-    if (handle === ZERO) { push(noteStep("auditor-decrypt", `Auditor ${short(account)} reads ${CLIENT}'s ${label}: 0`, { clear: "0", to: contract, from: account })); return; }
+    if (handle === ZERO) { setClear((c) => ({ ...c, [contract]: "0" })); setReadBy((r) => ({ ...r, [contract]: "auditor" })); push(noteStep("auditor-decrypt", `Auditor ${short(account)} reads ${CLIENT}'s ${label}: 0`, { clear: "0", to: contract, from: account })); return; }
     try {
       const v = await t.decryptBalanceAs({ delegatorAddress: HALCYON });
+      setClear((c) => ({ ...c, [contract]: fmt(v) })); setReadBy((r) => ({ ...r, [contract]: "auditor" }));
       push(noteStep("auditor-decrypt", `Auditor decrypts ${CLIENT}'s ${label}: ${fmt(v)}`, { clear: fmt(v), to: contract, from: AUDITOR }));
     } catch (e) {
       push(noteStep("auditor-denied", `Auditor is refused ${CLIENT}'s ${label}: ${errMsg(e).slice(0, 90)}`, { to: contract, from: AUDITOR }));
     }
   });
 
+  const claimed = !!lastJoin && log.some((s) => s.kind === "claim" && s.batchId === lastJoin.batchId);
   const now = Math.floor(Date.now() / 1000);
   const due = batch?.dispatchableAt ? Number(batch.dispatchableAt) - now : undefined;
   const shown = sel >= 0 ? log[sel] : log[log.length - 1];
@@ -285,9 +288,9 @@ function Live() {
         <div className="card">
           <h2>Holdings · {CLIENT} <a className="mut" href={addrUrl(HALCYON)} target="_blank">{short(HALCYON)}</a></h2>
           <Row k="USDC" v={usdc === undefined ? "…" : fmt(usdc)} tag="Public" />
-          <Row k="cUSDC" v={clear[ADDR.cusdc] ?? HIDDEN} tag={`Encrypted · only ${CLIENT}`}
+          <Row k="cUSDC" v={clear[ADDR.cusdc] ?? HIDDEN} tag={readBy[ADDR.cusdc] === "auditor" ? "Read by the auditor (granted)" : `Encrypted · only ${CLIENT}`}
             act={isClient && <button onClick={() => decryptOwn(ADDR.cusdc, "cUSDC balance")} disabled={!!busy}>Decrypt</button>} />
-          <Row k="Vault position (cShare)" v={clear[ADDR.cshare] ?? HIDDEN} tag={`Encrypted · only ${CLIENT}`}
+          <Row k="Vault position (cShare)" v={clear[ADDR.cshare] ?? HIDDEN} tag={readBy[ADDR.cshare] === "auditor" ? "Read by the auditor (granted)" : `Encrypted · only ${CLIENT}`}
             act={isClient && <button onClick={() => decryptOwn(ADDR.cshare, "vault position")} disabled={!!busy}>Decrypt</button>} />
         </div>
 
@@ -314,8 +317,9 @@ function Live() {
           {batch?.state === "finalized" && <p className="mut">Settled: the batch total is in the vault. Claim to receive {CLIENT}'s vault shares (anyone may send the claim; on Sepolia Zama's operator sometimes does it for you).</p>}
           <div className="row-btns">
             {isClient && (batch?.actions ? batch.actions.includes("quit") : batch?.state === "pending") && <button onClick={cancel} disabled={!!busy}>Cancel (quit)</button>}
-            {isClient && (batch?.actions ? batch.actions.includes("claim") : batch?.state === "finalized") && <button onClick={claim} disabled={!!busy}>Claim shares</button>}
-            {batch?.state === "finalized" && batch?.actions && !batch.actions.includes("claim") && <span className="mut">Shares delivered (claim is permissionless; Zama's operator sent it).</span>}
+            {isClient && !claimed && (batch?.actions ? batch.actions.includes("claim") : batch?.state === "finalized") && <button onClick={claim} disabled={!!busy}>Claim shares</button>}
+            {claimed && <span className="mut">Shares claimed into {CLIENT}'s account (cShare). Decrypt the vault position above to see how many.</span>}
+            {!claimed && batch?.state === "finalized" && batch?.actions && !batch.actions.includes("claim") && <span className="mut">Shares delivered (claim is permissionless; Zama's operator sent it).</span>}
             {batch?.state === "dispatched" && <span className="mut">Closed{batch.dispatchedAt ? ` at ${new Date(Number(batch.dispatchedAt) * 1000).toISOString().slice(11, 16)} UTC` : ""}; waiting for Zama to decrypt the total and settle (usually a few minutes).</span>}
           </div>
         </div>}
