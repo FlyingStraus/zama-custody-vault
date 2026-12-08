@@ -1,0 +1,130 @@
+# Velmora Custody · confidential yield on Zama
+
+**Hosted app (with replay, no wallet needed):** _link to add_ · **Video (5–10 min):** _link to add_
+
+A working Sepolia app showing how a crypto custodian would offer its clients yield on stablecoins
+through Zama's confidential vaults, and who can read what along the way. Velmora Custody, its
+client Halcyon Capital and the watcher Northgate Audit are fictional.
+
+## The partner and what I adapted for them
+
+**Partner: a custodian** (Velmora Custody, an EU custodian holding assets for institutional
+clients). Its client Halcyon Capital, a trading fund, keeps idle USDC and wants yield without the
+market seeing how much it holds.
+
+What I adapted for a custodian, and why:
+
+| Adaptation | Why a custodian needs it |
+|---|---|
+| **Watchers**: the account grants read access to a named address, per token (cUSDC, vault shares or both), for a set number of days; the list shows *granted on* and *ends on* read from chain; revoke any time | Funds have administrators (month-end NAV), auditors (year-end) and regulators (on request). Access must be named, dated, revocable and leave a trail. Built on `sdk.delegations.delegateDecryption` / `revokeDelegation` (ACL user-decryption delegation). |
+| **Watcher page**: a watcher connects its own wallet, enters the client account, sees which balances it may read and until when, and decrypts with its own key | Shows that read access never means sharing the client's key. Without a grant, the decrypt is refused. |
+| **Prepare, then sign**: deposits are built with `vaults.prepareDeposit` (unsigned calls, amount encrypted in the browser), then signed | A custodian never lets a library sign. In production the prepared call goes through Velmora's policy engine and then its MPC signer. Here **MetaMask stands in for both**; any signer that signs transactions and EIP-712 messages fits (see "Swapping MetaMask for an MPC signer"). |
+| **Batch-aware deposits**: live countdown to the next cut-off; one row per batch, pending → closing → settled ✓; cancel; claim | Operations think in cut-offs. Cancel is all-or-nothing per batch (repeated joins add up into one position, and `quit` returns all of it); the UI says so. Claims are permissionless: the row shows whether Halcyon or Zama's operator delivered the shares. |
+| **Shield mark on every encrypted value**, dots until decrypted | One glance tells a product manager what the market can see (USDC, shield amounts, batch totals) and what it can't (positions, deposits). |
+
+## What is public, what is encrypted (from our run)
+
+| | Public on-chain | Encrypted |
+|---|---|---|
+| Shield USDC → cUSDC | the amount | — |
+| Deposit into a batch | that Halcyon joined batch #N | the amount (an FHE handle) |
+| Batch settlement | the batch total and exchange rate | each participant's share |
+| Vault shares (cShare), cUSDC balance | — | the balance; readable by Halcyon and by granted watchers until expiry |
+
+Zama's operator cannot decrypt anyone's amount: FHE permissions on contracts grant computation, not
+decryption. Known limits, said in the video: the shield amount is public, and a lone depositor in a
+batch is revealed by the batch total.
+
+## Setup and run (for a partner's engineer)
+
+Requirements: Node.js 22+, a browser wallet on Sepolia with a little Sepolia ETH.
+
+```bash
+git clone <this repo> && cd zama-custody-vault
+npm install
+cp .env.example .env      # optional: every variable has a default
+npm run dev               # http://localhost:5173
+```
+
+Pages: `#account` (the client: balances, Deposit, Watchers), `#watcher` (a watcher's view), `#replay`
+(our recorded run, no wallet). The account and watcher addresses default to the ones in our run;
+set `VITE_CLIENT_ADDRESS` / `VITE_AUDITOR_ADDRESS` to use your own. The Sepolia relayer needs no
+API key. Mock USDC on Sepolia has a public `mint` ("Get test USDC").
+
+`npm run build` writes a static site to `dist/`. The replay reads `public/run.json`.
+
+### Environment variables (`.env.example`)
+
+| Variable | Read by | Default |
+|---|---|---|
+| `VITE_RPC_URL` | web app | `https://ethereum-sepolia-rpc.publicnode.com` (two more public RPCs are used as fallbacks) |
+| `VITE_CLIENT_ADDRESS` | web app | `0x0D4eA9A391C15db5Cde9E36274faf119DbbD4215` |
+| `VITE_AUDITOR_ADDRESS` | web app | `0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204` |
+| `PRIVATE_KEY` | `scripts/` only (server-side signer example) | none; never commit a real key |
+
+### Swapping MetaMask for an MPC signer
+
+The SDK needs a viem `WalletClient` that can send transactions and sign EIP-712 typed data
+(`src/zama.ts`). An MPC provider's signer becomes a viem custom account with two functions,
+`signTransaction` and `signTypedData`, that call the provider's API after its policy checks. Nothing
+else in the app changes. `scripts/` shows the same flow driven by a server-side key, the way a
+custodian backend would run it.
+
+## SDK, contracts, transactions
+
+- **SDK:** `@zama-fhe/sdk` **3.9.2** (npm `latest` on 8 Dec 2026), `viem` 2.58, React 18, Vite 6.
+  Vault client from `@zama-fhe/sdk/vaults`; browser relayer `web()` from `@zama-fhe/sdk/web`.
+- **Network:** Sepolia (chain 11155111). Vault `steakhouse-usdc-high-yield` (Zama's Sepolia staging
+  deployment; batches every ~58 minutes).
+
+| Contract | Address |
+|---|---|
+| USDC (mock) | `0x9b5Cd13b8eFbB58Dc25A05CF411D8056058aDFfF` |
+| cUSDC (confidential USDC) | `0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639` |
+| Deposit batcher | `0x5964855395836727Cf62E32d534B54Ccd855eB03` |
+| Redeem batcher | `0xd06F2a95A810F25745f9dCC1EBb8755877A81726` |
+| cShare (confidential vault shares) | `0x9A4Ae4951A756B4742ba3a330911af6c1502eA70` |
+| ERC-4626 vault | `0x8c309e5F28CA7fAdE124ac2436F8d476bd6C6f74` |
+| ACL (Zama) | `0xf0Ffdc93b7E186bC2f8CB3dAA75D86d1930A433D` |
+
+Accounts in the run: Halcyon `0x0D4eA9A391C15db5Cde9E36274faf119DbbD4215`, watcher
+`0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204`.
+
+### Transactions from our run (8 Dec 2026, Sepolia)
+
+| Step | Transaction |
+|---|---|
+| Mint 250,000 mock USDC (testnet only) | [`0x0a515e11…`](https://sepolia.etherscan.io/tx/0x0a515e114aaf3ffda3be7619ae4b144a1ea6d8d28a02602ed3ce3856965a7f5f) |
+| Approve the cUSDC wrapper | [`0xef9f6a40…`](https://sepolia.etherscan.io/tx/0xef9f6a406427177d594c1dd4c75d9415018fa55585b1bc8a0ee23dba9d0a90ae) |
+| Shield 250,000 USDC → cUSDC | [`0x26389e5c…`](https://sepolia.etherscan.io/tx/0x26389e5c6dac8a292ca175b31c287bec57336f19cba5ba4dcbabe6156b840f60) |
+| Deposit into batch #2133 (encrypted) | [`0xb6bd8b97…`](https://sepolia.etherscan.io/tx/0xb6bd8b97f6086f456dda9218b3fa15c77421eca948a8b88c560078d4292ec580) |
+| Claim shares, batch #2133 | [`0x6a46f6aa…`](https://sepolia.etherscan.io/tx/0x6a46f6aacdab8864d4848133042a148714b6817d7bdbd1c95331011341250b32) |
+| Grant watcher: cUSDC, 2 hours | [`0x21e6eaae…`](https://sepolia.etherscan.io/tx/0x21e6eaae8449c7aa504279ed00ef8a4f83c3e1a3a1b991b50e8e075451235579) |
+| Grant watcher: vault shares, 7 days | [`0xbb177d4c…`](https://sepolia.etherscan.io/tx/0xbb177d4c87a9fb35d521bfb562c32eb080eeffd6265c4a3ce780cb9b432a4dbe) |
+| Revoke watcher: cUSDC | [`0x8dd73bb9…`](https://sepolia.etherscan.io/tx/0x8dd73bb9e7f54f453636e1ba85ccf108f6c343e2e605ff8ebeaba7bddd031a23) |
+| Deposit into batch #2134 | [`0xb8e2004b…`](https://sepolia.etherscan.io/tx/0xb8e2004bd0a4d50690f59f25af80887a1fdee7922a2c83326406d77fbe92791e) |
+| Second deposit into #2134 | [`0x6087ab8d…`](https://sepolia.etherscan.io/tx/0x6087ab8d994fdce96084a35c24f2aa18569eb3cf4b8429a010c0d499aa3e1687) |
+| Cancel (quit) #2134: both deposits returned | [`0xea0acea7…`](https://sepolia.etherscan.io/tx/0xea0acea74d496bfc503cbcda4f2a647800f5c792002dcf26f552f05ff223b8f7) |
+| New deposit into #2134 | [`0x96d87aaa…`](https://sepolia.etherscan.io/tx/0x96d87aaa013d64bbb56a4da4adba81df880596974d2f78a48a4956f01a6482a6) |
+| Claim shares, batch #2134 | [`0xd5a5e0ac…`](https://sepolia.etherscan.io/tx/0xd5a5e0ac8138075ac6281ad3c4f553966d5c9310324ea03d711a26bbd9f3cef2) |
+
+Decryptions are not transactions (a signed EIP-712 request, no gas); they are in `public/run.json`
+with their handles and times. The unedited export is `run/raw-run-2026-12-08.json`.
+
+Note: Halcyon's MetaMask account is an EIP-7702 smart account, so its transactions are sent to
+MetaMask's DelegationManager (`0xdb9b…`), which calls Zama's contracts. The sender is still Halcyon.
+
+## Repository layout
+
+```
+src/config.ts     addresses, vault definition, names
+src/zama.ts       viem clients (with fallback RPCs) + Zama SDK + vault client
+src/App.tsx       pages: account (balances, Deposit, Watchers), watcher, replay
+src/runlog.ts     activity log and export
+public/run.json   the recorded run the replay uses
+scripts/          the same deposit flow from a server-side key (custodian backend example)
+APPROACH.md       product feedback and how AI was used
+```
+
+Live data: deposits and grant dates come from Blockscout's public Sepolia API, with public RPCs as
+the fallback; who has access right now is read directly from Zama's ACL contract.

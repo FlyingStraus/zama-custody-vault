@@ -1,0 +1,678 @@
+{
+  "app": "velmora-confidential-yield",
+  "network": "sepolia",
+  "exportedAt": "2026-12-08T11:31:05.721Z",
+  "steps": [
+    {
+      "kind": "mint",
+      "title": "Mint 250,000 mock USDC (testnet only)",
+      "tx": "0x0a515e114aaf3ffda3be7619ae4b144a1ea6d8d28a02602ed3ce3856965a7f5f",
+      "block": "12294752",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x9b5cd13b8efbb58dc25a05cf411d8056058adfff",
+      "time": "2026-12-08T10:07:00.000Z"
+    },
+    {
+      "kind": "grant",
+      "title": "Grant Northgate Audit (fictional) read access to Vault position (cShare) for 7 days (until 2026-12-15 10:18 UTC)",
+      "tx": "0xe2b0e3486f0e0cd944a5c97a9adacc7cd9b6bfc86debb6183fafd1583db22bc2",
+      "block": "12294779",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "time": "2026-12-08T10:13:12.000Z",
+      "detail": "delegate 0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Auditor decrypts Halcyon Capital's Vault position (cShare): 0",
+      "time": "2026-12-08T10:14:56.898Z",
+      "clear": "0",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "from": "0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Auditor decrypts Halcyon Capital's Vault position (cShare): 0",
+      "time": "2026-12-08T10:15:00.414Z",
+      "clear": "0",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "from": "0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Auditor decrypts Halcyon Capital's Confidential USDC (cUSDC): 0",
+      "time": "2026-12-08T10:15:03.288Z",
+      "clear": "0",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "from": "0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "revoke",
+      "title": "Revoke Northgate Audit (fictional)'s access to Vault position (cShare)",
+      "tx": "0xb243d4e72db5e244a49c126cb35cf157cbd5138295029282a90ae42e98fd5fe1",
+      "block": "12294788",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "time": "2026-12-08T10:15:24.000Z",
+      "detail": "delegate 0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its cUSDC balance: 0",
+      "time": "2026-12-08T10:17:36.877Z",
+      "handle": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "clear": "0",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its vault position: 0",
+      "time": "2026-12-08T10:17:40.003Z",
+      "handle": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "clear": "0",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Auditor decrypts Halcyon Capital's Vault position (cShare): 0",
+      "time": "2026-12-08T10:17:52.903Z",
+      "clear": "0",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "from": "0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Auditor decrypts Halcyon Capital's Confidential USDC (cUSDC): 0",
+      "time": "2026-12-08T10:17:55.119Z",
+      "clear": "0",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "from": "0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "grant",
+      "title": "Grant Northgate Audit (fictional) read access to Confidential USDC (cUSDC) for 2 h (until 2026-12-08 12:25 UTC)",
+      "tx": "0x21e6eaae8449c7aa504279ed00ef8a4f83c3e1a3a1b991b50e8e075451235579",
+      "block": "12294814",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "time": "2026-12-08T10:20:48.000Z",
+      "detail": "delegate 0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "approve",
+      "title": "Approve the cUSDC wrapper for 250,000 USDC",
+      "tx": "0xef9f6a406427177d594c1dd4c75d9415018fa55585b1bc8a0ee23dba9d0a90ae",
+      "block": "12294821",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x9b5cd13b8efbb58dc25a05cf411d8056058adfff",
+      "time": "2026-12-08T10:22:36.000Z"
+    },
+    {
+      "kind": "shield",
+      "title": "Shield 250,000 USDC into cUSDC",
+      "tx": "0x26389e5c6dac8a292ca175b31c287bec57336f19cba5ba4dcbabe6156b840f60",
+      "block": "12294822",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x7c5bf43b851c1dff1a4fee8db225b87f2c223639",
+      "time": "2026-12-08T10:22:48.000Z"
+    },
+    {
+      "kind": "join",
+      "title": "Join deposit batch 2133 with an encrypted amount",
+      "tx": "0xb6bd8b97f6086f456dda9218b3fa15c77421eca948a8b88c560078d4292ec580",
+      "block": "12294830",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x7c5bf43b851c1dff1a4fee8db225b87f2c223639",
+      "time": "2026-12-08T10:24:36.000Z",
+      "batchId": "2133",
+      "handle": "0x0361b5f300a4eb71262f1cf4d7728b429d31e81057ff0000000000aa36a70500"
+    },
+    {
+      "kind": "dispatched",
+      "title": "Batch 2133 dispatched",
+      "time": "2026-12-08T10:25:21.483Z",
+      "batchId": "2133",
+      "detail": "observed with readBatch"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its cUSDC balance: 200,000",
+      "time": "2026-12-08T10:27:00.350Z",
+      "handle": "0x6b67f3a797d200fc19ab51c22c9df3e6dbe6b93e3eff0000000000aa36a70500",
+      "clear": "200,000",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its cUSDC balance: 200,000",
+      "time": "2026-12-08T10:27:04.240Z",
+      "handle": "0x6b67f3a797d200fc19ab51c22c9df3e6dbe6b93e3eff0000000000aa36a70500",
+      "clear": "200,000",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "finalized",
+      "title": "Batch #2133 finalized",
+      "time": "2026-12-08T10:27:17.250Z",
+      "batchId": "2133",
+      "detail": "exchange rate 1000000 / 10^6"
+    },
+    {
+      "kind": "claim",
+      "title": "Claim vault shares from batch 2133",
+      "tx": "0x6a46f6aacdab8864d4848133042a148714b6817d7bdbd1c95331011341250b32",
+      "block": "12294845",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0xdb9b1e94b5b69df7e401ddbede43491141047db3",
+      "time": "2026-12-08T10:28:24.000Z",
+      "batchId": "2133"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its cUSDC balance: 200,000",
+      "time": "2026-12-08T10:29:23.091Z",
+      "handle": "0x6b67f3a797d200fc19ab51c22c9df3e6dbe6b93e3eff0000000000aa36a70500",
+      "clear": "200,000",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its vault position: 50,000",
+      "time": "2026-12-08T10:29:31.957Z",
+      "handle": "0xb7d171a6f55b3ae7b9bfa3718f0e76da43d5fdef49ff0000000000aa36a70500",
+      "clear": "50,000",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70"
+    },
+    {
+      "kind": "claim",
+      "title": "Claim vault shares from batch 2133",
+      "tx": "0xfd3d8ac502cdee64c71b4e9a62d54066c6f54fcb31c4e60cbc43eeae299273b8",
+      "block": "12294852",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0xdb9b1e94b5b69df7e401ddbede43491141047db3",
+      "time": "2026-12-08T10:29:48.000Z",
+      "batchId": "2133"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its vault position: 50,000",
+      "time": "2026-12-08T10:30:04.413Z",
+      "handle": "0xf7d40edb9e425355377b2f69d1306d401a045eae3bff0000000000aa36a70500",
+      "clear": "50,000",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its cUSDC balance: 200,000",
+      "time": "2026-12-08T10:30:07.631Z",
+      "handle": "0x6b67f3a797d200fc19ab51c22c9df3e6dbe6b93e3eff0000000000aa36a70500",
+      "clear": "200,000",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Auditor decrypts Halcyon Capital's Confidential USDC (cUSDC): 200,000",
+      "time": "2026-12-08T10:30:49.153Z",
+      "clear": "200,000",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "from": "0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its vault position: 50,000",
+      "time": "2026-12-08T10:31:29.826Z",
+      "handle": "0xf7d40edb9e425355377b2f69d1306d401a045eae3bff0000000000aa36a70500",
+      "clear": "50,000",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its cUSDC balance: 200,000",
+      "time": "2026-12-08T10:31:31.393Z",
+      "handle": "0x6b67f3a797d200fc19ab51c22c9df3e6dbe6b93e3eff0000000000aa36a70500",
+      "clear": "200,000",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Auditor decrypts Halcyon Capital's Confidential USDC (cUSDC): 200,000",
+      "time": "2026-12-08T10:33:00.445Z",
+      "clear": "200,000",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "from": "0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "auditor-denied",
+      "title": "No permission: 0xaaa2\u2026b204 has no active grant from Halcyon Capital for the Vault position (cShare)",
+      "time": "2026-12-08T10:33:04.790Z",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204",
+      "detail": "never granted, or revoked"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Auditor decrypts Halcyon Capital's Confidential USDC (cUSDC): 200,000",
+      "time": "2026-12-08T10:33:09.699Z",
+      "clear": "200,000",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "from": "0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "auditor-denied",
+      "title": "No permission: 0xaaa2\u2026b204 has no active grant from Halcyon Capital for the Vault position (cShare)",
+      "time": "2026-12-08T10:33:12.202Z",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204",
+      "detail": "never granted, or revoked"
+    },
+    {
+      "kind": "auditor-denied",
+      "title": "No permission: 0xaaa2\u2026b204 has no active grant from Halcyon Capital for the Vault position (cShare)",
+      "time": "2026-12-08T10:34:30.067Z",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204",
+      "detail": "never granted, or revoked"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Auditor decrypts Halcyon Capital's Confidential USDC (cUSDC): 200,000",
+      "time": "2026-12-08T10:34:32.435Z",
+      "clear": "200,000",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "from": "0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "auditor-denied",
+      "title": "No permission: 0xaaa2\u2026b204 has no active grant from Halcyon Capital for the Vault position (cShare)",
+      "time": "2026-12-08T10:35:09.060Z",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204",
+      "detail": "never granted, or revoked"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Auditor decrypts Halcyon Capital's Confidential USDC (cUSDC): 200,000",
+      "time": "2026-12-08T10:35:12.281Z",
+      "clear": "200,000",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "from": "0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "grant",
+      "title": "Grant Northgate Audit (fictional) read access to Vault position (cShare) for 7 days (until 2026-12-15 10:40 UTC)",
+      "tx": "0xbb177d4c87a9fb35d521bfb562c32eb080eeffd6265c4a3ce780cb9b432a4dbe",
+      "block": "12294880",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "time": "2026-12-08T10:35:36.000Z",
+      "detail": "delegate 0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "revoke",
+      "title": "Revoke Northgate Audit (fictional)'s access to Confidential USDC (cUSDC)",
+      "tx": "0x8dd73bb9e7f54f453636e1ba85ccf108f6c343e2e605ff8ebeaba7bddd031a23",
+      "block": "12294883",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "time": "2026-12-08T10:36:12.000Z",
+      "detail": "delegate 0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "auditor-denied",
+      "title": "No permission: 0xaaa2\u2026b204 has no active grant from Halcyon Capital for the Confidential USDC (cUSDC)",
+      "time": "2026-12-08T10:36:27.908Z",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204",
+      "detail": "never granted, or revoked"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Auditor decrypts Halcyon Capital's Vault position (cShare): 50,000",
+      "time": "2026-12-08T10:36:39.435Z",
+      "clear": "50,000",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "from": "0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its cUSDC: 200,000",
+      "time": "2026-12-08T11:06:42.269Z",
+      "handle": "0x6b67f3a797d200fc19ab51c22c9df3e6dbe6b93e3eff0000000000aa36a70500",
+      "clear": "200,000",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its vault shares: 50,000",
+      "time": "2026-12-08T11:06:44.308Z",
+      "handle": "0xf7d40edb9e425355377b2f69d1306d401a045eae3bff0000000000aa36a70500",
+      "clear": "50,000",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70"
+    },
+    {
+      "kind": "mint",
+      "title": "Mint 10 mock USDC (testnet only)",
+      "tx": "0xf4ffa359f2655a2dd9bf5976362aadc987a0be5380cd2923455b0886922c897d",
+      "block": "12295032",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x9b5cd13b8efbb58dc25a05cf411d8056058adfff",
+      "time": "2026-12-08T11:06:48.000Z"
+    },
+    {
+      "kind": "approve",
+      "title": "Approve the cUSDC wrapper for 10 USDC",
+      "tx": "0x4ee32bc3cef2bf3a34e1c866cd5c3e8d3f83c3933ec295843590a68e1d4f7f01",
+      "block": "12295034",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x9b5cd13b8efbb58dc25a05cf411d8056058adfff",
+      "time": "2026-12-08T11:07:12.000Z"
+    },
+    {
+      "kind": "approve",
+      "title": "Approve the cUSDC wrapper for 10 USDC",
+      "tx": "0xd4a1e63e48edab8dce42170331ee1eb9272bbab2bd13ec4d8cfc7cbb0a055a78",
+      "block": "12295046",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x9b5cd13b8efbb58dc25a05cf411d8056058adfff",
+      "time": "2026-12-08T11:09:36.000Z"
+    },
+    {
+      "kind": "shield",
+      "title": "Shield 10 USDC into cUSDC",
+      "tx": "0xf6e14726ea04c523a180f7ce7debcf7f2b1b5234876c0cacc40a140be033958d",
+      "block": "12295047",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x7c5bf43b851c1dff1a4fee8db225b87f2c223639",
+      "time": "2026-12-08T11:09:48.000Z"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its cUSDC: 200,010",
+      "time": "2026-12-08T11:10:35.127Z",
+      "handle": "0xf62d3f2280a3f973f137d92c5cff6b07dc208e28d6ff0000000000aa36a70500",
+      "clear": "200,010",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its vault shares: 50,000",
+      "time": "2026-12-08T11:10:36.860Z",
+      "handle": "0xf7d40edb9e425355377b2f69d1306d401a045eae3bff0000000000aa36a70500",
+      "clear": "50,000",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70"
+    },
+    {
+      "kind": "grant",
+      "title": "Add watcher Northgate Audit (fictional) on cUSDC until 2026-12-15 11:15 UTC",
+      "tx": "0x6968c810cd15bc3d898123cac6f7480e15e6b5439ec7a59e5a6a1e7e27c21282",
+      "block": "12295053",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "time": "2026-12-08T11:11:00.000Z",
+      "detail": "delegate 0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "grant",
+      "title": "Add watcher Northgate Audit (fictional) on vault shares until 2026-12-15 11:15 UTC",
+      "tx": "0xc8cbe136ec320c97632122733fd611a0a954d761834e770ce92c6e8bddc95265",
+      "block": "12295055",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "time": "2026-12-08T11:11:24.000Z",
+      "detail": "delegate 0xaAa2D8f0B4f0030cD63d3fff572227aD14FDb204"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its cUSDC: 200,010",
+      "time": "2026-12-08T11:11:42.379Z",
+      "handle": "0xf62d3f2280a3f973f137d92c5cff6b07dc208e28d6ff0000000000aa36a70500",
+      "clear": "200,010",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Watcher 0xaaa2\u2026b204 decrypts 0x0D4e\u20264215's cUSDC balance: 200,010",
+      "time": "2026-12-08T11:11:54.611Z",
+      "clear": "200,010",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Watcher 0xaaa2\u2026b204 decrypts 0x0D4e\u20264215's vault shares: 50,000",
+      "time": "2026-12-08T11:12:02.552Z",
+      "clear": "50,000",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Watcher 0xaaa2\u2026b204 decrypts 0x0D4e\u20264215's cUSDC balance: 200,010",
+      "time": "2026-12-08T11:12:14.632Z",
+      "clear": "200,010",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Watcher 0xaaa2\u2026b204 decrypts 0x0D4e\u20264215's vault shares: 50,000",
+      "time": "2026-12-08T11:12:16.215Z",
+      "clear": "50,000",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Watcher 0xaaa2\u2026b204 decrypts 0x0D4e\u20264215's cUSDC balance: 200,010",
+      "time": "2026-12-08T11:12:47.898Z",
+      "clear": "200,010",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Watcher 0xaaa2\u2026b204 decrypts 0x0D4e\u20264215's vault shares: 50,000",
+      "time": "2026-12-08T11:12:49.528Z",
+      "clear": "50,000",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its cUSDC: 200,010",
+      "time": "2026-12-08T11:13:15.290Z",
+      "handle": "0xf62d3f2280a3f973f137d92c5cff6b07dc208e28d6ff0000000000aa36a70500",
+      "clear": "200,010",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its vault shares: 50,000",
+      "time": "2026-12-08T11:13:16.928Z",
+      "handle": "0xf7d40edb9e425355377b2f69d1306d401a045eae3bff0000000000aa36a70500",
+      "clear": "50,000",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its cUSDC: 200,010",
+      "time": "2026-12-08T11:13:33.459Z",
+      "handle": "0xf62d3f2280a3f973f137d92c5cff6b07dc208e28d6ff0000000000aa36a70500",
+      "clear": "200,010",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its vault shares: 50,000",
+      "time": "2026-12-08T11:13:34.885Z",
+      "handle": "0xf7d40edb9e425355377b2f69d1306d401a045eae3bff0000000000aa36a70500",
+      "clear": "50,000",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its cUSDC: 200,010",
+      "time": "2026-12-08T11:13:35.382Z",
+      "handle": "0xf62d3f2280a3f973f137d92c5cff6b07dc208e28d6ff0000000000aa36a70500",
+      "clear": "200,010",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "join",
+      "title": "Deposit into batch #2134 (amount encrypted)",
+      "tx": "0xb8e2004bd0a4d50690f59f25af80887a1fdee7922a2c83326406d77fbe92791e",
+      "block": "12295070",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x7c5bf43b851c1dff1a4fee8db225b87f2c223639",
+      "time": "2026-12-08T11:14:24.000Z",
+      "batchId": "2134",
+      "handle": "0x41ff1f6f025367580ee7ac00f568993ca096365a0aff0000000000aa36a70500"
+    },
+    {
+      "kind": "auditor-denied",
+      "title": "Watcher 0x0d4e\u20264215 refused 0x0D4e\u20264215's cUSDC balance",
+      "time": "2026-12-08T11:14:43.814Z",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "detail": "No active delegation from 0x0D4eA9A391C15db5Cde9E36274faf119DbbD4215 to 0x0D4eA9A391C15db5Cde9E36274faf119DbbD4215 for 0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Watcher 0xaaa2\u2026b204 decrypts 0x0D4e\u20264215's cUSDC balance: 200,000",
+      "time": "2026-12-08T11:14:55.822Z",
+      "clear": "200,000",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Watcher 0xaaa2\u2026b204 decrypts 0x0D4e\u20264215's vault shares: 50,000",
+      "time": "2026-12-08T11:14:57.725Z",
+      "clear": "50,000",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its cUSDC: 200,000",
+      "time": "2026-12-08T11:15:07.724Z",
+      "handle": "0x01daffd96f2bcc8873014ee90f366b14d8a2452ea6ff0000000000aa36a70500",
+      "clear": "200,000",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its vault shares: 50,000",
+      "time": "2026-12-08T11:15:22.386Z",
+      "handle": "0xf7d40edb9e425355377b2f69d1306d401a045eae3bff0000000000aa36a70500",
+      "clear": "50,000",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70"
+    },
+    {
+      "kind": "join",
+      "title": "Deposit into batch #2134 (amount encrypted)",
+      "tx": "0x6087ab8d994fdce96084a35c24f2aa18569eb3cf4b8429a010c0d499aa3e1687",
+      "block": "12295080",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x7c5bf43b851c1dff1a4fee8db225b87f2c223639",
+      "time": "2026-12-08T11:16:36.000Z",
+      "batchId": "2134",
+      "handle": "0xab5ab254f75986864ec26a80f60933d6094a8fd6c6ff0000000000aa36a70500"
+    },
+    {
+      "kind": "quit",
+      "title": "Cancel deposit in batch #2134",
+      "tx": "0xea0acea74d496bfc503cbcda4f2a647800f5c792002dcf26f552f05ff223b8f7",
+      "block": "12295084",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0xdb9b1e94b5b69df7e401ddbede43491141047db3",
+      "time": "2026-12-08T11:17:24.000Z",
+      "batchId": "2134"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its cUSDC: 200,010",
+      "time": "2026-12-08T11:19:32.141Z",
+      "handle": "0x628df9bee4797b5700888225687935a72e377c1840ff0000000000aa36a70500",
+      "clear": "200,010",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its vault shares: 50,000",
+      "time": "2026-12-08T11:19:48.269Z",
+      "handle": "0xf7d40edb9e425355377b2f69d1306d401a045eae3bff0000000000aa36a70500",
+      "clear": "50,000",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70"
+    },
+    {
+      "kind": "join",
+      "title": "Deposit into batch #2134 (amount encrypted)",
+      "tx": "0x96d87aaa013d64bbb56a4da4adba81df880596974d2f78a48a4956f01a6482a6",
+      "block": "12295103",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0x7c5bf43b851c1dff1a4fee8db225b87f2c223639",
+      "time": "2026-12-08T11:21:24.000Z",
+      "batchId": "2134",
+      "handle": "0xa612b7b8016a6ec5c5965b29922e94d9c4d26a4edcff0000000000aa36a70500"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Watcher 0xaaa2\u2026b204 decrypts 0x0D4e\u20264215's cUSDC balance: 199,999",
+      "time": "2026-12-08T11:24:13.064Z",
+      "clear": "199,999",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204"
+    },
+    {
+      "kind": "auditor-decrypt",
+      "title": "Watcher 0xaaa2\u2026b204 decrypts 0x0D4e\u20264215's vault shares: 50,000",
+      "time": "2026-12-08T11:24:17.590Z",
+      "clear": "50,000",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70",
+      "from": "0xaaa2d8f0b4f0030cd63d3fff572227ad14fdb204"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its cUSDC: 199,999",
+      "time": "2026-12-08T11:24:36.802Z",
+      "handle": "0x014d3296e620df8de25549f103ef9e5c944712afbeff0000000000aa36a70500",
+      "clear": "199,999",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its vault shares: 50,000",
+      "time": "2026-12-08T11:24:38.941Z",
+      "handle": "0xf7d40edb9e425355377b2f69d1306d401a045eae3bff0000000000aa36a70500",
+      "clear": "50,000",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70"
+    },
+    {
+      "kind": "claim",
+      "title": "Claim vault shares from batch #2134",
+      "tx": "0xd5a5e0ac8138075ac6281ad3c4f553966d5c9310324ea03d711a26bbd9f3cef2",
+      "block": "12295134",
+      "from": "0x0d4ea9a391c15db5cde9e36274faf119dbbd4215",
+      "to": "0xdb9b1e94b5b69df7e401ddbede43491141047db3",
+      "time": "2026-12-08T11:28:00.000Z",
+      "batchId": "2134"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its vault shares: 50,011",
+      "time": "2026-12-08T11:28:10.703Z",
+      "handle": "0x7d0d0cad6217d17fde6d3d18b8902ccd04f604d0c9ff0000000000aa36a70500",
+      "clear": "50,011",
+      "to": "0x9A4Ae4951A756B4742ba3a330911af6c1502eA70"
+    },
+    {
+      "kind": "decrypt-own",
+      "title": "Halcyon Capital decrypts its cUSDC: 199,999",
+      "time": "2026-12-08T11:28:11.879Z",
+      "handle": "0x014d3296e620df8de25549f103ef9e5c944712afbeff0000000000aa36a70500",
+      "clear": "199,999",
+      "to": "0x7c5BF43B851c1dff1a4feE8dB225b87f2C223639"
+    }
+  ]
+}
